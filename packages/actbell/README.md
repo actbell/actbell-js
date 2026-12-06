@@ -127,6 +127,24 @@ Global: --token <ing_...|url>  --api-key <key>  --project <id>  --base-url <url>
 
 Exit codes: `0` ok, `1` API or network error, `2` usage error.
 
+## Act as a signed-in person (`ActBellUser`)
+
+For personal tools and AI agents that should do what a person can do in the app and web console (projects, members, invites, alert links, API keys, escalation, on-call, reports). Sign-in is approved on the person's phone; no password or key is stored in your code.
+
+```ts
+import { ActBellUser } from 'actbell';
+
+const me = new ActBellUser({ onTokens: (t) => saveSomewhereSafe(t) }); // refresh tokens rotate
+await me.deviceLogin('you@company.com', (code) => console.log(`Tap ${code} in ActBell on your phone`));
+
+const mine = await me.listTasks();                       // my unfinished tasks
+await me.updateTask(mine.data[0]!.id, { status: 'in_progress' });
+const link = await me.createIngestToken('prj_factory_a'); // link.url: shown once
+const report = await me.stats({ from: '2026-12-01' });   // admins only
+```
+
+The person's role is enforced by the server. They can sign the session out from their phone at any time.
+
 ## Experimental: templates and Action Boards
 
 `actbell.templates.list / create / publishVersion` and `actbell.boards.list / get / create`. The server validates each write and answers `422` with a list of errors. Paths may change in a minor release.

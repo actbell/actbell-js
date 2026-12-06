@@ -9,3 +9,16 @@ export { verifyWebhook, signWebhook, type HeaderSource, type VerifyOptions } fro
 export * from './errors.js';
 export type * from './types.js';
 export { VERSION } from './version.js';
+export {
+  ActBellUser,
+  API_KEY_SCOPES,
+  type ActBellUserOptions,
+  type UserTokens,
+  type DeviceLoginStart,
+  type DeviceLoginPoll,
+  type Role,
+  type ApiKeyScope,
+  type EscalationPolicy,
+  type EscalationTarget,
+  type OncallSchedule,
+} from './user.js';

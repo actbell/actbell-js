@@ -20,7 +20,7 @@ ACTBELL_IT_PROJECT_ID=prj_... ACTBELL_IT_INGEST_TOKEN=ing_... \
 npx -w actbell vitest run test/integration
 ```
 
-Releases: see [PUBLISHING.th.md](PUBLISHING.th.md). Changes: [CHANGELOG.md](CHANGELOG.md).
+Releases: see [PUBLISHING.th.md](PUBLISHING.th.md). What the MCP covers: [MCP-COVERAGE.th.md](MCP-COVERAGE.th.md). Changes: [CHANGELOG.md](CHANGELOG.md).
 
 ## ภาษาไทย (สรุป)
 

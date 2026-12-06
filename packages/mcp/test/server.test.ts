@@ -49,6 +49,23 @@ describe('mcp server', () => {
     expect(tools.find((t) => t.name === 'send_alert')!.annotations?.readOnlyHint).toBe(false);
   });
 
+  it('admin permission adds webhook tools and the work_on_task prompt exists', async () => {
+    const { client } = await connect({ permissions: 'admin' });
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    expect(names).toEqual(expect.arrayContaining(['create_webhook', 'delete_webhook', 'test_webhook', 'list_webhooks']));
+    const prompts = (await client.listPrompts()).prompts.map((p) => p.name);
+    expect(prompts).toContain('work_on_task');
+    const p = await client.getPrompt({ name: 'work_on_task', arguments: { task_id: 'tsk_1' } });
+    expect((p.messages[0]!.content as any).text).toContain('in_progress');
+  });
+
+  it('get_task includes comments and timeline', async () => {
+    const { call } = await connect({}, (m, p) => (p.endsWith('/comments?limit=50') ? { body: { data: [{ text: 'hi' }] } } : p.endsWith('/timeline') ? { body: { data: [{ kind: 'created' }] } } : { body: TASK }));
+    const r = await call('get_task', { task_id: 'tsk_1' });
+    expect(r.json.comments).toEqual([{ text: 'hi' }]);
+    expect(r.json.timeline).toEqual([{ kind: 'created' }]);
+  });
+
   it('read-only mode hides write tools', async () => {
     const { client } = await connect({ readOnly: true });
     const names = (await client.listTools()).tools.map((t) => t.name);
@@ -120,9 +137,11 @@ describe('mcp server', () => {
 
   it('configFromEnv', () => {
     expect(configFromEnv({ ACTBELL_MCP_READ_ONLY: '1', ACTBELL_MCP_PROJECTS: 'a, b', ACTBELL_MCP_ALLOW_CRITICAL: 'true', ACTBELL_PROJECT_ID: 'a' })).toEqual({
-      readOnly: true, allowCritical: true, allowedProjects: ['a', 'b'], defaultProjectId: 'a',
+      permissions: 'read', allowCritical: true, allowedProjects: ['a', 'b'], defaultProjectId: 'a',
     });
-    expect(configFromEnv({})).toEqual({ readOnly: false, allowCritical: false, allowedProjects: undefined, defaultProjectId: undefined });
+    expect(configFromEnv({ ACTBELL_MCP_PERMISSIONS: 'admin' }).permissions).toBe('admin');
+    expect(configFromEnv({})).toEqual({ permissions: 'write', allowCritical: false, allowedProjects: undefined, defaultProjectId: undefined });
+    expect(() => configFromEnv({ ACTBELL_MCP_PERMISSIONS: 'root' })).toThrow();
   });
 });
 

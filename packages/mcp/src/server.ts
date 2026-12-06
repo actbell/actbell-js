@@ -1,110 +1,25 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { ActBell, APIError, ActBellError, type Priority } from 'actbell';
+import type { ActBell, Priority, WebhookEndpointCreate } from 'actbell';
 import { z } from 'zod';
+import {
+  AssigneeSchema, DESTRUCTIVE, EXPERIMENTAL_404, JsonObject, PriorityEnum, READ, SERVER_INSTRUCTIONS, StatusEnum, ToolInputError, WRITE,
+  guards, permissionOf, registerWorkPrompt, run, type McpConfig,
+} from './common.js';
 import { VERSION } from './version.js';
 
-export interface McpConfig {
-  /** Only register tools that read. */
-  readOnly?: boolean;
-  /** Allow `critical` priority (rings phones through Do Not Disturb). Off by default. */
-  allowCritical?: boolean;
-  /** If set, the agent can only touch these project ids. */
-  allowedProjects?: string[];
-  /** Default project when the agent leaves `project_id` out. */
-  defaultProjectId?: string;
-}
-
-export function configFromEnv(env: Record<string, string | undefined>): McpConfig {
-  const flag = (v?: string) => v === '1' || v?.toLowerCase() === 'true';
-  const projects = env.ACTBELL_MCP_PROJECTS?.split(',').map((s) => s.trim()).filter(Boolean);
-  return {
-    readOnly: flag(env.ACTBELL_MCP_READ_ONLY),
-    allowCritical: flag(env.ACTBELL_MCP_ALLOW_CRITICAL),
-    allowedProjects: projects?.length ? projects : undefined,
-    defaultProjectId: env.ACTBELL_PROJECT_ID,
-  };
-}
-
-class ToolInputError extends Error {}
-
-const PriorityEnum = z.enum(['critical', 'high', 'normal', 'low']);
-const StatusEnum = z.enum(['open', 'acknowledged', 'in_progress', 'waiting', 'resolved', 'cancelled']);
-const AssigneeSchema = z
-  .object({
-    user_id: z.string().optional(),
-    external_id: z.string().optional().describe('Employee code from HR'),
-    team_id: z.string().optional().describe('Notifies everyone on duty in the team'),
-    email: z.string().optional(),
-  })
-  .describe('Give exactly one of user_id, external_id, team_id, email');
-const JsonObject = z.record(z.string(), z.unknown());
-
-function ok(value: unknown): CallToolResult {
-  return { content: [{ type: 'text', text: JSON.stringify(value ?? { ok: true }, null, 2) }] };
-}
-
-function fail(err: unknown, notFoundHint?: string): CallToolResult {
-  let text: string;
-  if (err instanceof APIError) {
-    const lines = [`ActBell API error ${err.status}${err.code ? ` (${err.code})` : ''}: ${err.problem.detail ?? err.problem.title ?? 'request failed'}`];
-    for (const e of err.errors) lines.push(`- ${e.pointer}: ${e.message}`);
-    if (err.status === 404 && notFoundHint && !err.code) lines.push(notFoundHint);
-    if (err.status === 403) lines.push('The API key lacks the scope or project access for this call.');
-    if (err.requestId) lines.push(`request_id: ${err.requestId}`);
-    text = lines.join('\n');
-  } else if (err instanceof ToolInputError || err instanceof ActBellError || err instanceof TypeError) {
-    text = err.message;
-  } else {
-    text = `Unexpected error: ${(err as Error)?.message ?? String(err)}`;
-  }
-  return { isError: true, content: [{ type: 'text', text }] };
-}
+export { configFromEnv, type McpConfig, type Permission } from './common.js';
 
 /** Build the MCP server around an ActBell client. Exported for tests and embedding. */
 export function createServer(client: ActBell, config: McpConfig = {}): McpServer {
-  const server = new McpServer(
-    { name: 'actbell', version: VERSION },
-    {
-      instructions:
-        'ActBell is a mobile app that chases people until a job is done. Use send_alert for events from systems ' +
-        '(machines, monitoring, scripts) and create_task for work assigned to people. Reuse the same dedup_key for the ' +
-        'same ongoing problem so repeats are merged instead of creating new tasks, and call resolve_alert when it is fixed. ' +
-        'Pick the lowest priority that fits: critical rings the phone through Do Not Disturb and must be used only for ' +
-        'urgent safety or production-stopping events.',
-    },
-  );
-
-  const project = (id?: string): string => {
-    const p = id ?? config.defaultProjectId ?? client.projectId;
-    if (!p) throw new ToolInputError('project_id is required (no default project is configured). Call list_projects to find one.');
-    if (config.allowedProjects && !config.allowedProjects.includes(p))
-      throw new ToolInputError(`Project ${p} is not allowed for this MCP server. Allowed: ${config.allowedProjects.join(', ')}`);
-    return p;
-  };
-  const checkPriority = (p?: Priority) => {
-    if (p === 'critical' && !config.allowCritical)
-      throw new ToolInputError('priority "critical" is disabled for AI agents on this server (set ACTBELL_MCP_ALLOW_CRITICAL=1 to enable). Use "high" instead.');
-    return p;
-  };
+  const permission = permissionOf(config);
+  const server = new McpServer({ name: 'actbell', version: VERSION }, { instructions: SERVER_INSTRUCTIONS });
+  const { project, checkPriority } = guards(config, client.projectId);
   const checkTaskProject = async (taskId: string) => {
     if (!config.allowedProjects) return;
     const t = await client.tasks.get(taskId);
     project(t.project_id);
   };
-  const run =
-    <A>(fn: (args: A) => Promise<unknown>, notFoundHint?: string) =>
-    async (args: A): Promise<CallToolResult> => {
-      try {
-        return ok(await fn(args));
-      } catch (e) {
-        return fail(e, notFoundHint);
-      }
-    };
-  const EXPERIMENTAL_404 = 'Templates and Action Boards are not enabled on this ActBell server yet (experimental API).';
-
-  const READ = { readOnlyHint: true, openWorldHint: true } as const;
-  const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: true } as const;
+  registerWorkPrompt(server);
 
   // ---------------- read tools
   server.registerTool(
@@ -181,11 +96,15 @@ export function createServer(client: ActBell, config: McpConfig = {}): McpServer
 
   server.registerTool(
     'get_task',
-    { title: 'Get task', description: 'Full task with status, assignees, fields, actions and app link.', inputSchema: { task_id: z.string() }, annotations: READ },
+    { title: 'Get task', description: 'Full task with status, assignees, fields, actions, app link, comments and timeline.', inputSchema: { task_id: z.string() }, annotations: READ },
     run(async (a: { task_id: string }) => {
       const t = await client.tasks.get(a.task_id);
       project(t.project_id);
-      return t;
+      const [comments, timeline] = await Promise.all([
+        client.tasks.listComments(a.task_id, { limit: 50 }).catch(() => ({ data: [] })),
+        client.tasks.timeline(a.task_id).catch(() => ({ data: [] })),
+      ]);
+      return { ...t, comments: comments.data, timeline: timeline.data };
     }),
   );
 
@@ -216,7 +135,7 @@ export function createServer(client: ActBell, config: McpConfig = {}): McpServer
     run(async (a: { board_id: string }) => client.boards.get(a.board_id), EXPERIMENTAL_404),
   );
 
-  if (config.readOnly) return server;
+  if (permission === 'read') return server;
 
   // ---------------- write tools
   server.registerTool(
@@ -400,6 +319,47 @@ export function createServer(client: ActBell, config: McpConfig = {}): McpServer
       client.boards.create({ ...a.board, name: a.name, mode: a.mode, project_id: project(a.project_id) }),
       EXPERIMENTAL_404,
     ),
+  );
+
+  if (permission !== 'admin') return server;
+
+  // ---------------- admin tools (webhook settings; needs scope webhooks:manage)
+  server.registerTool(
+    'list_webhooks',
+    { title: 'List webhooks', description: 'Webhook endpoints that receive ActBell events.', inputSchema: {}, annotations: READ },
+    run(async () => client.webhooks.list()),
+  );
+
+  server.registerTool(
+    'create_webhook',
+    {
+      title: 'Create webhook',
+      description: 'Send ActBell events (task.created, task.resolved, task.action_triggered, call.completed, ...) to an HTTPS URL. Returns the signing secret once: store it in the receiving system, never paste it in chat.',
+      inputSchema: {
+        url: z.string().url(),
+        events: z.array(z.enum(['*', 'task.created', 'task.updated', 'task.acknowledged', 'task.escalated', 'task.resolved', 'task.action_triggered', 'comment.created', 'call.completed'])).min(1),
+        description: z.string().max(200).optional(),
+        project_ids: z.array(z.string()).optional(),
+      },
+      annotations: WRITE,
+    },
+    run(async (a: { url: string; events: WebhookEndpointCreate['events']; description?: string; project_ids?: string[] }) => {
+      a.project_ids?.forEach((p) => project(p));
+      if (config.allowedProjects && !a.project_ids?.length) throw new ToolInputError(`Set project_ids (allowed: ${config.allowedProjects.join(', ')})`);
+      return client.webhooks.create(a);
+    }),
+  );
+
+  server.registerTool(
+    'delete_webhook',
+    { title: 'Delete webhook', description: 'Stop sending events to this endpoint.', inputSchema: { webhook_id: z.string() }, annotations: DESTRUCTIVE },
+    run(async (a: { webhook_id: string }) => client.webhooks.delete(a.webhook_id)),
+  );
+
+  server.registerTool(
+    'test_webhook',
+    { title: 'Test webhook', description: 'Send a ping event now and show the delivery result.', inputSchema: { webhook_id: z.string() }, annotations: WRITE },
+    run(async (a: { webhook_id: string }) => client.webhooks.test(a.webhook_id)),
   );
 
   return server;
