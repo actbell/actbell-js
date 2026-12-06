@@ -1,0 +1,33 @@
+{
+  "name": "actbell",
+  "version": "0.1.0",
+  "description": "Official ActBell SDK and CLI: send alerts and tasks to the ActBell app, manage webhooks, verify webhook signatures.",
+  "license": "MIT",
+  "type": "module",
+  "homepage": "https://actbell.com",
+  "repository": { "type": "git", "url": "git+https://github.com/actbell/actbell-js.git", "directory": "packages/actbell" },
+  "bugs": "https://github.com/actbell/actbell-js/issues",
+  "keywords": ["actbell", "alert", "notification", "task", "webhook", "on-call", "sdk", "cli"],
+  "engines": { "node": ">=20.19" },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./webhooks": { "types": "./dist/webhooks.d.ts", "default": "./dist/webhooks.js" },
+    "./package.json": "./package.json"
+  },
+  "bin": { "actbell": "./dist/bin.js" },
+  "files": ["dist", "src", "README.md", "LICENSE"],
+  "sideEffects": false,
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/bin.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "prepublishOnly": "npm run build && npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.2"
+  }
+}

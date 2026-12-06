@@ -1,0 +1,20 @@
+{
+  "name": "actbell-js-monorepo",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "packages/actbell",
+    "packages/mcp"
+  ],
+  "scripts": {
+    "build": "npm run build -w actbell && npm run build -w @actbell/mcp",
+    "typecheck": "npm run typecheck --workspaces",
+    "test": "npm run test --workspaces",
+    "pack:check": "npm pack --dry-run -w actbell && npm pack --dry-run -w @actbell/mcp",
+    "check": "npm run build && npm run typecheck && npm test && npm run pack:check"
+  },
+  "engines": {
+    "node": ">=20.19"
+  }
+}
