@@ -1,0 +1,38 @@
+# Publishes to npm with provenance via npm Trusted Publishing (OIDC). No NPM_TOKEN secret is used.
+# Run it by hand: Actions → Release → Run workflow → pick the package.
+# One-time setup on npmjs.com for each package: Settings → Trusted Publisher → GitHub Actions,
+# organization "actbell", repository "actbell-js", workflow "release.yml", environment "npm".
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Package to publish
+        type: choice
+        options: [actbell, "@actbell/mcp"]
+      dry_run:
+        description: Only run npm publish --dry-run
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: npm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: npm install -g npm@latest
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - name: Publish
+        run: npm publish -w "${{ inputs.package }}" --access public --provenance ${{ inputs.dry_run && '--dry-run' || '' }}

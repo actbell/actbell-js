@@ -1,0 +1,36 @@
+{
+  "name": "@actbell/mcp",
+  "version": "0.1.0",
+  "description": "MCP server for ActBell: let AI agents send alerts, create and update tasks, and draft templates and Action Boards.",
+  "license": "MIT",
+  "type": "module",
+  "homepage": "https://actbell.com",
+  "repository": { "type": "git", "url": "git+https://github.com/actbell/actbell-js.git", "directory": "packages/mcp" },
+  "bugs": "https://github.com/actbell/actbell-js/issues",
+  "keywords": ["actbell", "mcp", "model-context-protocol", "ai-agent", "alert", "task", "claude"],
+  "engines": { "node": ">=20.19" },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./package.json": "./package.json"
+  },
+  "bin": { "actbell-mcp": "./dist/bin.js" },
+  "files": ["dist", "src", "README.md", "LICENSE"],
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/bin.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "prepublishOnly": "npm run build && npm test"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "actbell": "^0.1.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.2"
+  }
+}

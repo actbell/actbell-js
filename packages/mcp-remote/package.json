@@ -1,0 +1,26 @@
+{
+  "name": "@actbell/mcp-remote",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Hosted ActBell MCP server (mcp.actbell.com) on Cloudflare Workers: OAuth resource server + API-key bearer.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "wrangler deploy --dry-run --outdir dist",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@actbell/mcp": "^0.1.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "actbell": "^0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.171.0"
+  }
+}
