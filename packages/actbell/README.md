@@ -145,7 +145,10 @@ const report = await me.stats({ from: '2026-12-01' });   // admins only
 
 The person's role is enforced by the server. They can sign the session out from their phone at any time.
 
-## Templates and Action Boards
+## Departments, task types and boards
+
+`actbell.departments.list(projectId)` (people: also `create / update / delete / setMembers`). `templates.list({ project_id, department_id, library })`, `templates.copy(idOrKey, { project_id, department_id })`. `boards.data(id)`, `boards.pushData(id, values)`; people: `boards.press(id, { widget_id, inputs })`, `boards.createDefault(projectId)`.
+
 
 `actbell.templates.list / get / create / update / delete` and `actbell.boards.list / get / create / update / delete / validate` (also on `ActBellUser` as `user.templates` / `user.boards`, under `/app/v1`). `update(id, body, { ifMatch: version })` gives `409 version_conflict` instead of overwriting a newer save. Board writes are cleaned by the server's validator (`sanitize_report` lists what was removed); `boards.validate(doc)` shows that report without saving.
 

@@ -201,11 +201,16 @@ describe('webhook endpoints + experimental', () => {
     await c.templates.create({ key: 'machine_down', name: 'Machine down', title: 'Machine {{fields.machine}} down' });
     await c.templates.update('machine_down', { name: 'Machine down', title: 'x' }, { ifMatch: 3 });
     await c.templates.delete('machine_down');
-    await c.boards.list({ kind: 'dashboard' });
+    await c.boards.list({ project_id: 'prj_a' });
     await c.boards.create({ doc: { name: 'Line 3', widgets: [] } });
     await c.boards.update('brd_1', { doc: { name: 'Line 3' } }, { ifMatch: 2 });
-    await c.boards.validate({ name: 'x' }, 'action_board');
+    await c.boards.validate({ name: 'x' });
     await c.boards.delete('brd_1');
+    await c.boards.data('brd_1');
+    await c.boards.pushData('brd_1', { line3: { temp: 72 } });
+    await c.templates.list({ library: true });
+    await c.templates.copy('machine_down', { project_id: 'prj_a', department_id: 'dep_1' });
+    await c.departments.list('prj_a');
     expect(f.calls.map((x) => `${x.method} ${new URL(x.url).pathname}${new URL(x.url).search}`)).toEqual([
       'POST /v1/webhooks',
       'POST /v1/webhooks/wh_1/rotate-secret',
@@ -214,11 +219,16 @@ describe('webhook endpoints + experimental', () => {
       'POST /v1/templates',
       'PUT /v1/templates/machine_down',
       'DELETE /v1/templates/machine_down',
-      'GET /v1/boards?kind=dashboard',
+      'GET /v1/boards?project_id=prj_a',
       'POST /v1/boards',
       'PUT /v1/boards/brd_1',
       'POST /v1/boards/validate',
       'DELETE /v1/boards/brd_1',
+      'GET /v1/boards/brd_1/data',
+      'POST /v1/boards/brd_1/data',
+      'GET /v1/templates?library=1',
+      'POST /v1/templates/machine_down/copy',
+      'GET /v1/projects/prj_a/departments',
     ]);
     const put = f.calls.find((x) => x.method === 'PUT')!;
     expect(put.headers['if-match']).toBe('"3"');

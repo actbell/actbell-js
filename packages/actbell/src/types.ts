@@ -383,51 +383,94 @@ export interface ActionResponse {
   update?: TaskUpdate;
 }
 
-// ---------------- Templates and Action Boards (backend sprint 4)
+// ---------------- Departments, task types (templates) and boards (Flow v2)
 
 export type TemplateEscalationAction = 'push' | 'ai_call' | 'notify_supervisor' | 'notify_oncall';
 
-/** Body of create/update template (update is a full replace). */
+export type FieldType =
+  | 'text' | 'long_text' | 'number' | 'date' | 'datetime' | 'select' | 'multi_select'
+  | 'checkbox' | 'person' | 'photo' | 'scan' | 'gps';
+
+/** One input of a task type. Values end up in `task.fields[key]`. */
+export interface Field {
+  key: string;
+  label: string;
+  type: FieldType;
+  required?: boolean;
+  /** select / multi_select only (and required there), 1–50. */
+  options?: { value: string; label: string }[];
+  unit?: string;
+  default?: unknown;
+  help?: string;
+}
+
+/** Body of create/update task type (template). Update is a full replace, except department_id/fields are kept when left out. */
 export interface TemplateInput {
   name: string;
   /** Stable key, lowercase letters/digits/_ starting with a letter. Tasks can use it as `type`. */
   key?: string | null;
-  /** Leave out for an org-wide template. */
+  /** null = library template (ต้นแบบ) for copying into projects. */
   project_id?: string | null;
-  /** Task title; may use `{{fields.x}}` from the task's fields. */
+  /** แผนก; project is taken from it when project_id is left out. */
+  department_id?: string | null;
+  /** Task title; may use `{{fields.x}}`. */
   title: string;
   description?: string | null;
   priority?: Priority;
-  /** Up to 5 questions the assignee answers. */
   questions?: string[];
-  /** Chase steps, e.g. [{after_minutes: 0, action: 'push'}, {after_minutes: 15, action: 'notify_supervisor'}]. */
   escalation?: { after_minutes: number; action: TemplateEscalationAction }[];
-  /** Action Board opened from tasks of this template. */
   board_id?: string | null;
+  /** Inputs people fill when creating a task of this type (≤ 30). */
+  fields?: Field[];
 }
 
-export interface Template extends Required<Omit<TemplateInput, 'key' | 'project_id' | 'description' | 'board_id'>> {
+export interface Template {
   id: string;
   object?: 'template';
   key: string | null;
+  name: string;
   project_id: string | null;
+  department_id: string | null;
+  source_template_id?: string | null;
+  title: string;
   description: string | null;
+  priority: Priority;
+  questions: string[];
+  escalation: { after_minutes: number; action: TemplateEscalationAction }[];
   board_id: string | null;
+  fields: Field[];
   version: number;
   created_at: string;
   updated_at: string;
 }
 
-export type BoardKind = 'action_board' | 'dashboard';
+export interface Department {
+  id: string;
+  object?: 'department';
+  project_id: string;
+  name: string;
+  sort: number;
+  is_default: boolean;
+  oncall_schedule_id: string | null;
+  members?: { user_id: string; name?: string; role: 'lead' | 'member' }[];
+  task_types?: Template[];
+  created_at: string;
+  updated_at: string;
+}
 
-/** Board document (board-validator JSON). See the MCP tool `get_board_format` for the full format. */
+/** Since Flow v2 every board is kind "board" (old action_board/dashboard are accepted on input). */
+export type BoardKind = 'board' | 'action_board' | 'dashboard';
+
+/** Board document (board-validator JSON v2). See the MCP tool `get_board_format`. */
 export interface BoardDoc {
   kind?: BoardKind;
-  schemaVersion?: 1;
+  schemaVersion?: 1 | 2;
   name?: string;
   description?: string;
   theme?: { primary?: string; background?: string; accent?: string; density?: 'compact' | 'comfortable' };
+  queries?: Record<string, Record<string, unknown>>;
   widgets?: Record<string, unknown>[];
+  layouts?: Record<string, unknown>;
   [extra: string]: unknown;
 }
 
@@ -456,6 +499,21 @@ export interface Board {
   /** On create/update: what the validator removed or changed. */
   sanitize_report?: BoardSanitizeItem[];
   [extra: string]: unknown;
+}
+
+export interface BoardData {
+  board_id: string;
+  values: Record<string, unknown>;
+  updated_at: string | null;
+  queries?: Record<string, { count: number; groups?: { key: string | null; label: string; count: number }[]; items?: Record<string, unknown>[] }>;
+}
+
+export interface BoardActionResult {
+  ok: boolean;
+  action_id: string;
+  task_id?: string;
+  sent_to_integrations: boolean;
+  message?: string | null;
 }
 
 export interface BoardValidation {

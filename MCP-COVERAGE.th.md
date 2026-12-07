@@ -29,8 +29,9 @@
 | การยกระดับ (escalation) | ✅ | save_escalation_policy, set_project_default_policy |
 | ตารางเวร (on-call) | ✅ | save_oncall_schedule, who_is_on_call |
 | อุปกรณ์ที่เข้าสู่ระบบ | ✅ | list_signed_in_sessions, sign_out_session |
-| Template (แม่แบบงาน) | ✅ | list/get/create/update/delete_template, create_task ใส่ template ได้ |
-| Action Board / Dashboard | ✅ | list/get_board, get_board_format, validate_board, create/update/delete_board (ตรวจกับ validator ก่อนบันทึกเสมอ ถ้ามีส่วนที่ถูกตัด จะส่งรายการกลับให้ AI แก้ก่อน) |
+| แผนก | ✅ | list/create/update/delete_department, set_department_members (เพิ่ม/แก้ได้เฉพาะโหมดล็อกอินแทนเรา) |
+| แบบงาน (มีช่องกรอก) / ต้นแบบ | ✅ | list/get/create/update/delete_template, copy_template, create_task ใส่ template + fields ได้ |
+| บอร์ด (แบบเดียว) | ✅ | list/get_board, get_board_data, get_board_format, validate_board, create/update/delete_board, create_default_board, press_board_button (ตรวจกับ validator ก่อนบันทึกเสมอ ถ้ามีส่วนที่ถูกตัด จะส่งรายการกลับให้ AI แก้ก่อน) |
 | แนบไฟล์/รูป, Google Drive | ❌ ยังไม่มี API | |
 | ทีม (teams), ตั้งค่าองค์กร (timezone ฯลฯ), ลบ project | ❌ ยังไม่มี API | |
 | แพ็กเกจ/ชำระเงิน | ❌ ตั้งใจไม่ให้ AI ทำ | |

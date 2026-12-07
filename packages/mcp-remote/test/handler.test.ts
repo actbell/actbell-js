@@ -84,7 +84,7 @@ describe('hosted MCP handler', () => {
     expect(rnames).not.toContain('create_board');
     const admin = await mcpClient(h, 'ad');
     const anames = (await admin.listTools()).tools.map((t) => t.name);
-    expect(anames).toEqual(expect.arrayContaining(['create_task', 'create_api_key', 'get_report', 'create_template', 'update_board', 'validate_board']));
+    expect(anames).toEqual(expect.arrayContaining(['create_task', 'create_api_key', 'get_report', 'create_template', 'update_board', 'validate_board', 'copy_template', 'create_default_board', 'set_department_members']));
     const r: any = await admin.callTool({ name: 'whoami', arguments: {} });
     expect(JSON.parse(r.content[0].text).user.id).toBe('usr_1');
     expect(be.calls.find((c) => c.path === '/app/v1/me')!.auth).toBe('Bearer ad');

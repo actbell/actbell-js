@@ -1,6 +1,6 @@
 import { HttpClient, type FetchLike, type RequestOptions } from './http.js';
 import { Alerts, type TriggerParams } from './resources/alerts.js';
-import { Boards, Templates, type Requester } from './resources/experimental.js';
+import { Boards, Departments, Templates, type Requester } from './resources/experimental.js';
 import { parseIngestTarget, sendIngest, type IngestImage } from './resources/ingest.js';
 import { Projects } from './resources/projects.js';
 import { Tasks } from './resources/tasks.js';
@@ -53,6 +53,8 @@ export class ActBell {
   /** @experimental */
   readonly templates: Templates;
   /** @experimental */
+  /** Departments of a project (read only with an API key). */
+  readonly departments: Departments;
   readonly boards: Boards;
   readonly baseUrl: string;
   readonly projectId: string | undefined;
@@ -83,6 +85,7 @@ export class ActBell {
     const req: Requester = (r) => this.http.request(r);
     this.templates = new Templates(req);
     this.boards = new Boards(req);
+    this.departments = new Departments(req);
   }
 
   /** Who am I: key name, org, mode (live/test), scopes, allowed projects. */

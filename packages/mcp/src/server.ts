@@ -121,7 +121,10 @@ export function createServer(client: ActBell, config: McpConfig = {}): McpServer
   registerLibraryTools(server, {
     templates: client.templates,
     boards: client.boards,
+    departments: client.departments,
     config,
+    people: false,
+    canPress: false,
     project,
     checkPriority,
     canBuild: permission !== 'read',
