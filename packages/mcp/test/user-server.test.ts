@@ -77,13 +77,49 @@ describe('user mode (sign in as me)', () => {
 
   it('builds boards through /app/v1 and creates tasks from a template', async () => {
     const { call, backend } = await connect({ permissions: 'admin' }, fakeBackend(), { access_token: 'at_1', refresh_token: 'rt_1' });
-    const doc = { kind: 'dashboard', schemaVersion: 1, name: 'D', widgets: [] };
+    const doc = { kind: 'board', schemaVersion: 2, name: 'D', widgets: [] };
     await call('create_board', { doc });
     await call('create_task', { template: 'machine_down', fields: { machine: 'P7' } });
     expect(backend.calls.map((c) => `${c.method} ${c.path}`)).toEqual(['POST /app/v1/boards/validate', 'POST /app/v1/boards', 'POST /app/v1/tasks']);
-    expect(backend.calls[0]!.body).toEqual({ doc, kind: 'dashboard' });
+    expect(backend.calls[0]!.body).toEqual({ doc });
     expect(backend.calls[2]!.body).toEqual({ type: 'machine_down', fields: { machine: 'P7' }, project_id: 'prj_a' });
     expect((await call('create_task', {})).text).toContain('Give a title');
+  });
+
+  it('Flow v2: departments, copy, default board, button press', async () => {
+    const names = async (permissions: 'read' | 'write' | 'admin') => (await (await connect({ permissions })).client.listTools()).tools.map((t) => t.name);
+    expect(await names('read')).toEqual(expect.arrayContaining(['list_departments', 'get_board_data']));
+    expect(await names('read')).not.toContain('press_board_button');
+    expect(await names('write')).toContain('press_board_button');
+    expect(await names('write')).not.toContain('create_department');
+    expect(await names('admin')).toEqual(expect.arrayContaining(['create_department', 'update_department', 'set_department_members', 'delete_department', 'create_default_board', 'copy_template']));
+
+    const { call, backend } = await connect({ permissions: 'admin' }, fakeBackend(), { access_token: 'at_1', refresh_token: 'rt_1' });
+    await call('create_department', { name: 'ซ่อมบำรุง' });
+    await call('set_department_members', { department_id: 'dep_1', members: [{ user_id: 'usr_2', role: 'lead' }] });
+    await call('copy_template', { template: 'machine_down', department_id: 'dep_1', key: 'machine_down_l3' });
+    await call('create_default_board', {});
+    await call('press_board_button', { board_id: 'brd_1', widget_id: 'report_down', inputs: { machine: 'P7' } });
+    await call('list_tasks', { department_id: 'dep_1', type: 'machine_down' });
+    expect(backend.calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      'POST /app/v1/projects/prj_a/departments',
+      'PUT /app/v1/departments/dep_1/members',
+      'POST /app/v1/templates/machine_down/copy',
+      'POST /app/v1/projects/prj_a/default-board',
+      'POST /app/v1/boards/brd_1/actions',
+      'GET /app/v1/tasks?department_id=dep_1&type=machine_down',
+    ]);
+    expect(backend.calls[2]!.body).toEqual({ project_id: 'prj_a', department_id: 'dep_1', key: 'machine_down_l3' });
+    expect(backend.calls[4]!.body).toEqual({ widget_id: 'report_down', inputs: { machine: 'P7' }, verification: 'none' });
+  });
+
+  it('a project limit also guards departments', async () => {
+    const be = fakeBackend();
+    const { call } = await connect({ permissions: 'admin', allowedProjects: ['prj_a'] }, be, { access_token: 'at_1', refresh_token: 'rt_1' });
+    const r = await call('delete_department', { department_id: 'dep_other' });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain('not in the projects');
+    expect(be.calls.map((c) => c.method)).toEqual(['GET']);
   });
 
   it('sign_in shows the match code, then sign_in_status reports approved', async () => {

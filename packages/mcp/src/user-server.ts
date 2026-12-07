@@ -191,6 +191,9 @@ export function createUserServer(user: ActBellUser, config: McpConfig = {}, opts
       description: 'Default: my unfinished tasks. assignee "any" = everything you can see; status "any" = every status.',
       inputSchema: {
         project_id: z.string().optional(),
+        department_id: z.string().optional(),
+        type: z.string().optional().describe('Task type key or tpl_ id'),
+        q: z.string().optional().describe('Title contains, or #123 = task number'),
         assignee: z.string().optional().describe('"me" (default), "any", or a user_id'),
         status: z.union([z.literal('any'), z.array(StatusEnum)]).optional(),
         priority: PriorityEnum.optional(),
@@ -201,12 +204,12 @@ export function createUserServer(user: ActBellUser, config: McpConfig = {}, opts
       },
       annotations: READ,
     },
-    run(async (a: { project_id?: string; assignee?: string; status?: 'any' | TaskStatus[]; priority?: Priority; tag?: string; updated_since?: string; limit?: number; cursor?: string }) => {
+    run(async (a: { project_id?: string; department_id?: string; type?: string; q?: string; assignee?: string; status?: 'any' | TaskStatus[]; priority?: Priority; tag?: string; updated_since?: string; limit?: number; cursor?: string }) => {
       const r = await user.listTasks({ ...a, project_id: a.project_id ? project(a.project_id) : config.allowedProjects ? project() : undefined });
       return {
         has_more: r.has_more,
         next_cursor: r.next_cursor,
-        data: r.data.map((t) => ({ id: t.id, number: t.number, project_id: t.project_id, title: t.title, status: t.status, priority: t.priority, assignees: t.assignees?.map((x) => x.name), due_at: t.due_at, updated_at: t.updated_at })),
+        data: r.data.map((t) => ({ id: t.id, number: t.number, project_id: t.project_id, department_id: (t as { department_id?: string }).department_id, type: t.type, title: t.title, status: t.status, priority: t.priority, assignees: t.assignees?.map((x) => x.name), due_at: t.due_at, updated_at: t.updated_at })),
       };
     }),
   );
@@ -255,7 +258,10 @@ export function createUserServer(user: ActBellUser, config: McpConfig = {}, opts
   registerLibraryTools(server, {
     templates: user.templates,
     boards: user.boards,
+    departments: user.departments,
     config,
+    people: true,
+    canPress: permission !== 'read',
     project,
     checkPriority,
     canBuild: permission === 'admin',
@@ -270,22 +276,23 @@ export function createUserServer(user: ActBellUser, config: McpConfig = {}, opts
     {
       title: 'Create task',
       description:
-        'Create a task. No assignee_ids = assigned to me. With template (key or id from list_templates) the template fills ' +
+        'Create a task. No assignee_ids: a typed task goes to its department (on-call, leads, members), an untyped one to me. With template (key or id from list_templates) the template fills ' +
         'title, description, priority, questions and chase steps you leave out; fields fill {{fields.x}} in its title.',
       inputSchema: {
         title: z.string().min(1).max(200).optional().describe('Required unless template is given'),
-        template: z.string().optional().describe('Template key or id'),
+        template: z.string().optional().describe('Task type key or id (list_templates)'),
+        department_id: z.string().optional().describe('แผนก; default = the task type\'s department. With no assignee_ids a typed task goes to the department'),
         project_id: z.string().optional(),
         description: z.string().max(10000).optional(),
         priority: PriorityEnum.optional(),
         assignee_ids: z.array(z.string()).max(20).optional().describe('user ids from list_members'),
         due_at: z.string().optional(),
         tags: z.array(z.string()).max(20).optional(),
-        fields: JsonObject.optional(),
+        fields: JsonObject.optional().describe('Values for the task type fields, by key (see get_template)'),
       },
       annotations: WRITE,
     },
-    run(async ({ template, ...a }: { title?: string; template?: string; project_id?: string; description?: string; priority?: Priority; assignee_ids?: string[]; due_at?: string; tags?: string[]; fields?: Record<string, unknown> }) => {
+    run(async ({ template, ...a }: { title?: string; template?: string; department_id?: string; project_id?: string; description?: string; priority?: Priority; assignee_ids?: string[]; due_at?: string; tags?: string[]; fields?: Record<string, unknown> }) => {
       if (!a.title && !template) throw new ToolInputError('Give a title, or a template that fills it.');
       const pid = a.project_id ? project(a.project_id) : template && !config.defaultProjectId && !config.allowedProjects ? undefined : project();
       const t = await user.createTask({ ...a, ...(template ? { type: template } : {}), project_id: pid, priority: checkPriority(a.priority) });
@@ -297,7 +304,7 @@ export function createUserServer(user: ActBellUser, config: McpConfig = {}, opts
     'update_task',
     {
       title: 'Update task',
-      description: 'Change status (in_progress, waiting, resolved, ...), title, description, due date or priority.',
+      description: 'Change status (in_progress, waiting, resolved, ...), title, description, due date, priority, department, assignees or field values.',
       inputSchema: {
         task_id: z.string(),
         status: StatusEnum.optional(),
@@ -306,6 +313,9 @@ export function createUserServer(user: ActBellUser, config: McpConfig = {}, opts
         due_at: z.string().nullable().optional(),
         priority: PriorityEnum.optional(),
         resolution_note: z.string().max(2000).optional(),
+        department_id: z.string().nullable().optional().describe('Move to another department of the project (null = default)'),
+        assignee_ids: z.array(z.string()).max(20).optional().describe('Reassign (replaces the list)'),
+        fields: JsonObject.optional().describe('Field values to change, by key'),
       },
       annotations: { ...WRITE, idempotentHint: true },
     },

@@ -3,7 +3,7 @@ export { ActBell as default } from './client.js';
 export type { FetchLike, RequestOptions } from './http.js';
 export type { TriggerParams, CloseParams } from './resources/alerts.js';
 export type { TaskUpdateOptions } from './resources/tasks.js';
-export type { Templates, Boards, Requester } from './resources/experimental.js';
+export type { Templates, Boards, Departments, Requester } from './resources/experimental.js';
 export type { IngestImage } from './resources/ingest.js';
 export { parseIngestTarget } from './resources/ingest.js';
 export { verifyWebhook, signWebhook, type HeaderSource, type VerifyOptions } from './webhooks.js';

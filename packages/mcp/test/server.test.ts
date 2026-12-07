@@ -41,9 +41,10 @@ describe('mcp server', () => {
     const { tools } = await client.listTools();
     const names = tools.map((t) => t.name).sort();
     expect(names).toEqual([
-      'add_comment', 'create_board', 'create_task', 'create_template', 'delete_board', 'delete_template', 'get_board', 'get_board_format',
-      'get_project', 'get_task', 'get_task_timeline', 'get_template', 'list_boards', 'list_members', 'list_projects', 'list_tasks',
-      'list_templates', 'resolve_alert', 'send_alert', 'update_board', 'update_task', 'update_template', 'validate_board', 'whoami',
+      'add_comment', 'copy_template', 'create_board', 'create_task', 'create_template', 'delete_board', 'delete_template', 'get_board',
+      'get_board_data', 'get_board_format', 'get_project', 'get_task', 'get_task_timeline', 'get_template', 'list_boards', 'list_departments',
+      'list_members', 'list_projects', 'list_tasks', 'list_templates', 'resolve_alert', 'send_alert', 'update_board', 'update_task',
+      'update_template', 'validate_board', 'whoami',
     ]);
     expect(tools.find((t) => t.name === 'whoami')!.annotations?.readOnlyHint).toBe(true);
     expect(tools.find((t) => t.name === 'send_alert')!.annotations?.readOnlyHint).toBe(false);
@@ -139,8 +140,8 @@ describe('mcp server', () => {
 });
 
 const TPL = { id: 'tpl_1', key: 'machine_down', name: 'Machine down', project_id: 'prj_a', title: 'Machine {{fields.machine}} down', description: null, priority: 'high', questions: ['Cause?'], escalation: [{ after_minutes: 0, action: 'push' }], board_id: null, version: 4, created_at: 'x', updated_at: 'y' };
-const BOARD = { id: 'brd_1', kind: 'action_board', name: 'Line 3', project_id: 'prj_a', doc: { kind: 'action_board', schemaVersion: 1, name: 'Line 3', widgets: [] }, version: 2, created_at: 'x', updated_at: 'y' };
-const DOC = { kind: 'action_board', schemaVersion: 1, name: 'Line 3', widgets: [{ id: 'go', type: 'button', label: 'Go', action: { type: 'acknowledge' } }] };
+const BOARD = { id: 'brd_1', kind: 'board', name: 'Line 3', project_id: 'prj_a', doc: { kind: 'board', schemaVersion: 2, name: 'Line 3', widgets: [] }, version: 2, created_at: 'x', updated_at: 'y' };
+const DOC = { kind: 'board', schemaVersion: 2, name: 'Line 3', widgets: [{ id: 'go', type: 'button', label: 'Go', action: { type: 'acknowledge' } }] };
 
 function library(validation: { ok: boolean; removed: number; report?: unknown[] }) {
   return (m: string, p: string, b: any): Reply => {
@@ -162,7 +163,7 @@ describe('templates and boards', () => {
     expect(r.text).toContain('onClick');
     expect(r.text).toContain('accept_changes');
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(['POST /boards/validate']);
-    expect(calls[0]!.body).toEqual({ doc: DOC, kind: 'action_board' });
+    expect(calls[0]!.body).toEqual({ doc: DOC });
   });
 
   it('create_board saves a clean doc, or a cleaned one with accept_changes', async () => {
@@ -188,7 +189,7 @@ describe('templates and boards', () => {
     const put = calls.find((c) => c.method === 'PUT')!;
     expect(put.path).toBe('/boards/brd_1');
     expect(put.headers['if-match']).toBe('"2"');
-    expect(put.body).toEqual({ doc: DOC, kind: 'action_board', project_id: 'prj_a' });
+    expect(put.body).toEqual({ doc: DOC, project_id: 'prj_a' });
   });
 
   it('update_template keeps fields it was not given', async () => {
@@ -212,7 +213,7 @@ describe('templates and boards', () => {
   it('get_board_format has examples that are valid JSON objects; delete_template deletes by id', async () => {
     const { call, calls } = await connect({}, library({ ok: true, removed: 0 }));
     const f = await call('get_board_format');
-    expect(f.json.example_action_board.schemaVersion).toBe(1);
+    expect(f.json.example).toMatchObject({ kind: 'board', schemaVersion: 2 });
     expect(f.json.actions.command).toContain('{{command:');
     const d = await call('delete_template', { template: 'machine_down' });
     expect(d.json).toEqual({ deleted: 'tpl_1', key: 'machine_down', name: 'Machine down' });

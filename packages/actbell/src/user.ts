@@ -9,7 +9,7 @@ import { AuthenticationError } from './errors.js';
 import { HttpClient, type FetchLike, type RawRequest, type RequestOptions } from './http.js';
 import { DEFAULT_BASE_URL } from './client.js';
 import type { Page, Priority, Task, TaskStatus } from './types.js';
-import { Boards, Templates } from './resources/experimental.js';
+import { Boards, Departments, Templates } from './resources/experimental.js';
 
 const enc = encodeURIComponent;
 
@@ -86,6 +86,8 @@ export class ActBellUser {
   readonly templates: Templates;
   /** Action Boards and dashboards (`/app/v1/boards`): everyone reads, managers and up write. */
   readonly boards: Boards;
+  /** Departments (แผนก): everyone reads, managers and up write. */
+  readonly departments: Departments;
 
   constructor(options: ActBellUserOptions = {}) {
     const base = options.baseUrl ?? (typeof process !== 'undefined' ? process.env?.ACTBELL_BASE_URL : undefined) ?? DEFAULT_BASE_URL;
@@ -100,6 +102,7 @@ export class ActBellUser {
     const app = <T>(r: Omit<RawRequest, 'noAuth'>) => this.request<T>({ ...r, path: `/app/v1${r.path}` });
     this.templates = new Templates(app);
     this.boards = new Boards(app);
+    this.departments = new Departments(app);
   }
 
   get signedIn(): boolean {
@@ -269,18 +272,18 @@ export class ActBellUser {
   // ---------------- tasks (as this person)
 
   /** Default: my unfinished tasks. `assignee: 'any'` for all you can see; `status: 'any'` for every status. */
-  listTasks(params: { project_id?: string; assignee?: 'me' | 'any' | string; status?: 'any' | TaskStatus | TaskStatus[]; priority?: Priority; tag?: string; source_ref?: string; updated_since?: string; limit?: number; cursor?: string } = {}): Promise<Page<Task>> {
+  listTasks(params: { project_id?: string; department_id?: string; type?: string; q?: string; assignee?: 'me' | 'any' | string; status?: 'any' | TaskStatus | TaskStatus[]; priority?: Priority; tag?: string; source_ref?: string; updated_since?: string; limit?: number; cursor?: string } = {}): Promise<Page<Task>> {
     return this.request({ method: 'GET', path: '/app/v1/tasks', query: { ...params } });
   }
   /** No assignees = assigned to yourself. */
   /** With `type` = template key or id, the template fills title/description/priority/project you leave out. */
-  createTask(params: { project_id?: string; title?: string; type?: string; description?: string; priority?: Priority; assignee_ids?: string[]; due_at?: string; tags?: string[]; fields?: Record<string, unknown> }): Promise<Task> {
+  createTask(params: { project_id?: string; department_id?: string; title?: string; type?: string; description?: string; priority?: Priority; assignee_ids?: string[]; due_at?: string; tags?: string[]; fields?: Record<string, unknown> }): Promise<Task> {
     return this.request({ method: 'POST', path: '/app/v1/tasks', body: params });
   }
   getTask(taskId: string): Promise<Task> {
     return this.request({ method: 'GET', path: `/app/v1/tasks/${enc(taskId)}` });
   }
-  updateTask(taskId: string, patch: { status?: TaskStatus; title?: string; description?: string; due_at?: string | null; priority?: Priority; resolution_note?: string }, options?: RequestOptions & { ifMatch?: string }): Promise<Task> {
+  updateTask(taskId: string, patch: { status?: TaskStatus; department_id?: string | null; assignee_ids?: string[]; fields?: Record<string, unknown>; title?: string; description?: string; due_at?: string | null; priority?: Priority; resolution_note?: string }, options?: RequestOptions & { ifMatch?: string }): Promise<Task> {
     const { ifMatch, ...rest } = options ?? {};
     return this.request({ method: 'PATCH', path: `/app/v1/tasks/${enc(taskId)}`, body: patch, options: ifMatch ? { ...rest, headers: { ...rest.headers, 'if-match': ifMatch } } : rest });
   }
