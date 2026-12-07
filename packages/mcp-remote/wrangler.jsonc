@@ -1,0 +1,16 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "actbell-mcp",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "routes": [{ "pattern": "mcp.actbell.com", "custom_domain": true }],
+  "observability": { "enabled": true },
+  "vars": {
+    "API_BASE_URL": "https://api.actbell.com/v1",
+    "AUTH_SERVER": "https://api.actbell.com",
+    "RESOURCE": "https://mcp.actbell.com/mcp"
+  }
+  // secret: MCP_INTROSPECTION_SECRET  (wrangler secret put MCP_INTROSPECTION_SECRET)
+}

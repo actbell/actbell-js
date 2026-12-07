@@ -5,7 +5,8 @@
   "type": "module",
   "workspaces": [
     "packages/actbell",
-    "packages/mcp"
+    "packages/mcp",
+    "packages/mcp-remote"
   ],
   "scripts": {
     "build": "npm run build -w actbell && npm run build -w @actbell/mcp",

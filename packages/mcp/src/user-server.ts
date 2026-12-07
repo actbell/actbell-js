@@ -18,6 +18,8 @@ export interface UserModeOptions {
   email?: string;
   /** Shown on the phone's approval screen and in its session list. */
   deviceName?: string;
+  /** Hosted (OAuth) mode: the client already holds the token, so no sign_in / sign_out tools. */
+  remote?: boolean;
 }
 
 const RoleEnum = z.enum(['admin', 'manager', 'member', 'viewer']);
@@ -58,8 +60,8 @@ export function createUserServer(user: ActBellUser, config: McpConfig = {}, opts
     {
       instructions:
         SERVER_INSTRUCTIONS +
-        ' You are signed in as a person: every change is recorded under their name. If a tool says you are not signed in, ' +
-        'call sign_in and ask the person to approve on their phone.',
+        ' You are signed in as a person: every change is recorded under their name.' +
+        (opts.remote ? '' : ' If a tool says you are not signed in, call sign_in and ask the person to approve on their phone.'),
     },
   );
   const { project, checkPriority } = guards(config);
@@ -75,82 +77,84 @@ export function createUserServer(user: ActBellUser, config: McpConfig = {}, opts
   const filterProjects = <T extends { id?: unknown }>(rows: T[]) =>
     config.allowedProjects ? rows.filter((r) => config.allowedProjects!.includes(String(r.id))) : rows;
 
-  // ---------------- sign-in
-  server.registerTool(
-    'sign_in',
-    {
-      title: 'Sign in as me',
-      description:
-        'Start signing in as the person. Returns a 2-digit number: tell the person to open ActBell on their phone and tap ' +
-        'that number. Then call sign_in_status. Not needed if already signed in.',
-      inputSchema: { email: z.string().email().optional().describe('The person\'s ActBell email') },
-      annotations: { ...WRITE, idempotentHint: false },
-    },
-    run(async (a: { email?: string }) => {
-      if (user.signedIn) {
-        try {
-          const me = await user.me();
-          return { status: 'already_signed_in', user: me.user, org_id: me.org_id, role: me.role };
-        } catch (e) {
-          if (!(e instanceof AuthenticationError)) throw e;
-        }
-      }
-      const email = a.email ?? opts.email;
-      if (!email) throw new ToolInputError('Give the person\'s email (or set ACTBELL_USER_EMAIL).');
-      const start = await user.deviceLoginStart(email, opts.deviceName ?? 'ActBell MCP (AI agent)');
-      const deadline = Date.now() + start.expires_in * 1000;
-      const entry: NonNullable<typeof pending> = {
-        start,
-        done: (async () => {
-          while (Date.now() < deadline) {
-            await new Promise((r) => setTimeout(r, Math.max(1, start.poll_interval) * 1000));
-            const p = await user.deviceLoginPoll(start);
-            if (p.status !== 'pending') return p.status;
+  if (!opts.remote) {
+    // ---------------- sign-in
+    server.registerTool(
+      'sign_in',
+      {
+        title: 'Sign in as me',
+        description:
+          'Start signing in as the person. Returns a 2-digit number: tell the person to open ActBell on their phone and tap ' +
+          'that number. Then call sign_in_status. Not needed if already signed in.',
+        inputSchema: { email: z.string().email().optional().describe('The person\'s ActBell email') },
+        annotations: { ...WRITE, idempotentHint: false },
+      },
+      run(async (a: { email?: string }) => {
+        if (user.signedIn) {
+          try {
+            const me = await user.me();
+            return { status: 'already_signed_in', user: me.user, org_id: me.org_id, role: me.role };
+          } catch (e) {
+            if (!(e instanceof AuthenticationError)) throw e;
           }
-          return 'expired';
-        })().then(
-          (r) => (entry.result = r),
-          (e) => (entry.result = `error: ${(e as Error).message}`),
-        ),
-      };
-      pending = entry;
-      return {
-        status: 'waiting_for_phone',
-        match_code: start.match_code,
-        expires_in_seconds: start.expires_in,
-        tell_the_person: `Open ActBell on your phone and tap the number ${start.match_code} to let the AI agent sign in as you.`,
-      };
-    }),
-  );
+        }
+        const email = a.email ?? opts.email;
+        if (!email) throw new ToolInputError('Give the person\'s email (or set ACTBELL_USER_EMAIL).');
+        const start = await user.deviceLoginStart(email, opts.deviceName ?? 'ActBell MCP (AI agent)');
+        const deadline = Date.now() + start.expires_in * 1000;
+        const entry: NonNullable<typeof pending> = {
+          start,
+          done: (async () => {
+            while (Date.now() < deadline) {
+              await new Promise((r) => setTimeout(r, Math.max(1, start.poll_interval) * 1000));
+              const p = await user.deviceLoginPoll(start);
+              if (p.status !== 'pending') return p.status;
+            }
+            return 'expired';
+          })().then(
+            (r) => (entry.result = r),
+            (e) => (entry.result = `error: ${(e as Error).message}`),
+          ),
+        };
+        pending = entry;
+        return {
+          status: 'waiting_for_phone',
+          match_code: start.match_code,
+          expires_in_seconds: start.expires_in,
+          tell_the_person: `Open ActBell on your phone and tap the number ${start.match_code} to let the AI agent sign in as you.`,
+        };
+      }),
+    );
 
-  server.registerTool(
-    'sign_in_status',
-    {
-      title: 'Sign-in status',
-      description: 'Wait up to 25 s for the phone approval started by sign_in. Returns approved, pending, denied or expired.',
-      inputSchema: {},
-      annotations: READ,
-    },
-    run(async () => {
-      if (!pending) return user.signedIn ? { status: 'approved' } : { status: 'not_started' };
-      const p = pending;
-      await Promise.race([p.done, new Promise((r) => setTimeout(r, 25_000))]);
-      if (!p.result) return { status: 'pending', match_code: p.start.match_code };
-      pending = undefined;
-      if (p.result !== 'approved') return { status: p.result };
-      const me = await user.me();
-      return { status: 'approved', user: me.user, orgs: me.orgs, org_id: me.org_id, role: me.role };
-    }),
-  );
+    server.registerTool(
+      'sign_in_status',
+      {
+        title: 'Sign-in status',
+        description: 'Wait up to 25 s for the phone approval started by sign_in. Returns approved, pending, denied or expired.',
+        inputSchema: {},
+        annotations: READ,
+      },
+      run(async () => {
+        if (!pending) return user.signedIn ? { status: 'approved' } : { status: 'not_started' };
+        const p = pending;
+        await Promise.race([p.done, new Promise((r) => setTimeout(r, 25_000))]);
+        if (!p.result) return { status: 'pending', match_code: p.start.match_code };
+        pending = undefined;
+        if (p.result !== 'approved') return { status: p.result };
+        const me = await user.me();
+        return { status: 'approved', user: me.user, orgs: me.orgs, org_id: me.org_id, role: me.role };
+      }),
+    );
 
-  server.registerTool(
-    'sign_out',
-    { title: 'Sign out', description: 'End this agent\'s session.', inputSchema: {}, annotations: WRITE },
-    run(async () => {
-      await user.logout();
-      return { status: 'signed_out' };
-    }),
-  );
+    server.registerTool(
+      'sign_out',
+      { title: 'Sign out', description: 'End this agent\'s session.', inputSchema: {}, annotations: WRITE },
+      run(async () => {
+        await user.logout();
+        return { status: 'signed_out' };
+      }),
+    );
+  }
 
   // ---------------- read
   server.registerTool(

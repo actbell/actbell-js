@@ -3,3 +3,5 @@ dist/
 coverage/
 *.tgz
 .env
+packages/mcp-remote/dist/
+.wrangler/

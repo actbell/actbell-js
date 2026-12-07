@@ -1,0 +1,39 @@
+# Deploys the hosted MCP server (packages/mcp-remote) to mcp.actbell.com.
+# Needs repo secrets CLOUDFLARE_API_TOKEN (Workers Scripts + Routes + DNS for actbell.com) and CLOUDFLARE_ACCOUNT_ID.
+# MCP_INTROSPECTION_SECRET is set once with `wrangler secret put` and is kept across deploys.
+name: Deploy hosted MCP
+
+on:
+  push:
+    branches: [main]
+    paths: ["packages/**", "package-lock.json", ".github/workflows/mcp-remote.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: mcp-remote-deploy
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test -w @actbell/mcp-remote
+      - name: Deploy
+        if: ${{ env.CF_TOKEN != '' }}
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy
+        working-directory: packages/mcp-remote
+      - name: Smoke test
+        run: curl -fsS https://mcp.actbell.com/.well-known/oauth-protected-resource
