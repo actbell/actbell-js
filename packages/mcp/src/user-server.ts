@@ -11,6 +11,7 @@ import {
   DESTRUCTIVE, JsonObject, PriorityEnum, READ, SERVER_INSTRUCTIONS, StatusEnum, ToolInputError, WRITE,
   guards, permissionOf, registerWorkPrompt, run, type McpConfig,
 } from './common.js';
+import { registerLibraryTools } from './library.js';
 import { VERSION } from './version.js';
 
 export interface UserModeOptions {
@@ -251,6 +252,16 @@ export function createUserServer(user: ActBellUser, config: McpConfig = {}, opts
     run(async () => user.listSessions()),
   );
 
+  registerLibraryTools(server, {
+    templates: user.templates,
+    boards: user.boards,
+    config,
+    project,
+    checkPriority,
+    canBuild: permission === 'admin',
+    whoCanBuild: 'Needs role manager, admin or owner.',
+  });
+
   if (permission === 'read') return server;
 
   // ---------------- write: everyday work
@@ -258,9 +269,12 @@ export function createUserServer(user: ActBellUser, config: McpConfig = {}, opts
     'create_task',
     {
       title: 'Create task',
-      description: 'Create a task. No assignee_ids = assigned to me.',
+      description:
+        'Create a task. No assignee_ids = assigned to me. With template (key or id from list_templates) the template fills ' +
+        'title, description, priority, questions and chase steps you leave out; fields fill {{fields.x}} in its title.',
       inputSchema: {
-        title: z.string().min(1).max(200),
+        title: z.string().min(1).max(200).optional().describe('Required unless template is given'),
+        template: z.string().optional().describe('Template key or id'),
         project_id: z.string().optional(),
         description: z.string().max(10000).optional(),
         priority: PriorityEnum.optional(),
@@ -271,8 +285,10 @@ export function createUserServer(user: ActBellUser, config: McpConfig = {}, opts
       },
       annotations: WRITE,
     },
-    run(async (a: { title: string; project_id?: string; description?: string; priority?: Priority; assignee_ids?: string[]; due_at?: string; tags?: string[]; fields?: Record<string, unknown> }) => {
-      const t = await user.createTask({ ...a, project_id: project(a.project_id), priority: checkPriority(a.priority) });
+    run(async ({ template, ...a }: { title?: string; template?: string; project_id?: string; description?: string; priority?: Priority; assignee_ids?: string[]; due_at?: string; tags?: string[]; fields?: Record<string, unknown> }) => {
+      if (!a.title && !template) throw new ToolInputError('Give a title, or a template that fills it.');
+      const pid = a.project_id ? project(a.project_id) : template && !config.defaultProjectId && !config.allowedProjects ? undefined : project();
+      const t = await user.createTask({ ...a, ...(template ? { type: template } : {}), project_id: pid, priority: checkPriority(a.priority) });
       return { id: t.id, number: t.number, status: t.status, priority: t.priority, app_url: t.app_url };
     }),
   );

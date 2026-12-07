@@ -63,17 +63,24 @@ Tokens are kept in `~/.config/actbell/mcp-session.json` (mode 600).
 ## Tools
 
 **API key mode**
-- read: `whoami`, `list_projects`, `get_project`, `list_members`, `list_tasks`, `get_task` (with comments + timeline), `get_task_timeline`, `list_templates`*, `list_boards`*, `get_board`*
-- write: `send_alert`, `resolve_alert`, `create_task`, `update_task`, `add_comment`, `create_template`*, `publish_template_version`*, `create_board`*
+- read: `whoami`, `list_projects`, `get_project`, `list_members`, `list_tasks`, `get_task` (with comments + timeline), `get_task_timeline`, + template/board read tools
+- write: `send_alert`, `resolve_alert`, `create_task`, `update_task`, `add_comment`, + template/board build tools (key scopes `templates:write` / `boards:write`)
 - admin: `list_webhooks`, `create_webhook`, `delete_webhook`, `test_webhook`
 
 **Sign in as me**
 - always: `sign_in`, `sign_in_status`, `sign_out`
 - read: `whoami`, `list_projects`, `list_members`, `list_tasks` (default: my unfinished tasks), `get_task`, `my_notifications`, `get_report` (dashboard numbers), `list_signed_in_sessions`
-- write: `create_task`, `update_task`, `acknowledge_task`, `press_task_button`, `add_comment`, `send_test_alert`
-- admin: `create_project`, `update_project`, `add_project_members`, `update_member`, `invite_member`, `list_invites`, `revoke_invite`, `list_ingest_links`, `create_ingest_link`, `revoke_ingest_link`, `list_api_keys`, `create_api_key`, `revoke_api_key`, `list_escalation_policies`, `save_escalation_policy`, `set_project_default_policy`, `list_oncall_schedules`, `save_oncall_schedule`, `who_is_on_call`, `sign_out_session`
+- read also: template/board read tools
+- write: `create_task` (can start from a `template`), `update_task`, `acknowledge_task`, `press_task_button`, `add_comment`, `send_test_alert`
+- admin: `create_project`, `update_project`, `add_project_members`, `update_member`, `invite_member`, `list_invites`, `revoke_invite`, `list_ingest_links`, `create_ingest_link`, `revoke_ingest_link`, `list_api_keys`, `create_api_key`, `revoke_api_key`, `list_escalation_policies`, `save_escalation_policy`, `set_project_default_policy`, `list_oncall_schedules`, `save_oncall_schedule`, `who_is_on_call`, `sign_out_session`, + template/board build tools (role manager and up)
 
-\* experimental: needs a server with the templates/boards API.
+**Templates and Action Boards / dashboards** (both modes)
+- read: `list_templates`, `get_template`, `list_boards`, `get_board`, `get_board_format` (the board JSON format with examples: AI reads this before writing a board)
+- build: `validate_board`, `create_board`, `update_board`, `delete_board`, `create_template`, `update_template`, `delete_template`
+
+`create_board` / `update_board` always run the server's board validator first. If it would drop or change anything, nothing is saved and the AI gets the list of problems (path, reason, Thai summary) to fix, unless it passes `accept_changes: true`. Updates use the version it read (`If-Match`), so a parallel edit gives `version_conflict` instead of being overwritten. `update_template` takes only the fields to change.
+
+Hosted server (mcp.actbell.com, OAuth): read tools need `actbell:read`; build tools appear only with `actbell:admin` (the API requires it for template/board writes and for `/boards/validate`).
 
 **Prompt** `work_on_task(task_id)`: for coding/ops agents. Read the task, set `in_progress`, comment progress, resolve with a note (or set `waiting` with a question).
 

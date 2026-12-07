@@ -67,7 +67,23 @@ describe('user mode (sign in as me)', () => {
       'list_ingest_links', 'create_ingest_link', 'revoke_ingest_link', 'list_api_keys', 'create_api_key', 'revoke_api_key',
       'list_escalation_policies', 'save_escalation_policy', 'set_project_default_policy', 'list_oncall_schedules', 'save_oncall_schedule',
       'who_is_on_call', 'sign_out_session',
+      'create_template', 'update_template', 'delete_template', 'create_board', 'update_board', 'delete_board', 'validate_board',
     ]));
+    expect(read).toEqual(expect.arrayContaining(['list_templates', 'get_template', 'list_boards', 'get_board', 'get_board_format']));
+    // OAuth write scope cannot save templates/boards (backend needs actbell:admin + manager role)
+    expect(write).not.toContain('create_board');
+    expect(write).not.toContain('create_template');
+  });
+
+  it('builds boards through /app/v1 and creates tasks from a template', async () => {
+    const { call, backend } = await connect({ permissions: 'admin' }, fakeBackend(), { access_token: 'at_1', refresh_token: 'rt_1' });
+    const doc = { kind: 'dashboard', schemaVersion: 1, name: 'D', widgets: [] };
+    await call('create_board', { doc });
+    await call('create_task', { template: 'machine_down', fields: { machine: 'P7' } });
+    expect(backend.calls.map((c) => `${c.method} ${c.path}`)).toEqual(['POST /app/v1/boards/validate', 'POST /app/v1/boards', 'POST /app/v1/tasks']);
+    expect(backend.calls[0]!.body).toEqual({ doc, kind: 'dashboard' });
+    expect(backend.calls[2]!.body).toEqual({ type: 'machine_down', fields: { machine: 'P7' }, project_id: 'prj_a' });
+    expect((await call('create_task', {})).text).toContain('Give a title');
   });
 
   it('sign_in shows the match code, then sign_in_status reports approved', async () => {

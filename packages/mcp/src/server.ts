@@ -2,9 +2,10 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ActBell, Priority, WebhookEndpointCreate } from 'actbell';
 import { z } from 'zod';
 import {
-  AssigneeSchema, DESTRUCTIVE, EXPERIMENTAL_404, JsonObject, PriorityEnum, READ, SERVER_INSTRUCTIONS, StatusEnum, ToolInputError, WRITE,
+  AssigneeSchema, DESTRUCTIVE, JsonObject, PriorityEnum, READ, SERVER_INSTRUCTIONS, StatusEnum, ToolInputError, WRITE,
   guards, permissionOf, registerWorkPrompt, run, type McpConfig,
 } from './common.js';
+import { registerLibraryTools } from './library.js';
 import { VERSION } from './version.js';
 
 export { configFromEnv, type McpConfig, type Permission } from './common.js';
@@ -117,23 +118,15 @@ export function createServer(client: ActBell, config: McpConfig = {}): McpServer
     }),
   );
 
-  server.registerTool(
-    'list_templates',
-    { title: 'List templates (experimental)', description: 'Task templates in the organization.', inputSchema: {}, annotations: READ },
-    run(async () => client.templates.list(), EXPERIMENTAL_404),
-  );
-
-  server.registerTool(
-    'list_boards',
-    { title: 'List Action Boards (experimental)', description: 'Action Boards (no-code mini apps with buttons and forms).', inputSchema: {}, annotations: READ },
-    run(async () => client.boards.list(), EXPERIMENTAL_404),
-  );
-
-  server.registerTool(
-    'get_board',
-    { title: 'Get Action Board (experimental)', description: 'One Action Board as JSON.', inputSchema: { board_id: z.string() }, annotations: READ },
-    run(async (a: { board_id: string }) => client.boards.get(a.board_id), EXPERIMENTAL_404),
-  );
+  registerLibraryTools(server, {
+    templates: client.templates,
+    boards: client.boards,
+    config,
+    project,
+    checkPriority,
+    canBuild: permission !== 'read',
+    whoCanBuild: 'Needs API key scope templates:write / boards:write.',
+  });
 
   if (permission === 'read') return server;
 
@@ -262,63 +255,6 @@ export function createServer(client: ActBell, config: McpConfig = {}): McpServer
       await checkTaskProject(a.task_id);
       return client.tasks.addComment(a.task_id, a.text);
     }),
-  );
-
-  server.registerTool(
-    'create_template',
-    {
-      title: 'Create template (experimental)',
-      description:
-        'Create a task template (version 1). The server validates it and returns a list of errors to fix if it is invalid. ' +
-        'Never put secrets, API keys or internal URLs in a template; connectors are referenced by name like {{connector:erp}}.',
-      inputSchema: {
-        key: z.string().regex(/^[a-z0-9_]{1,60}$/).describe('Stable id, e.g. machine_down'),
-        name: z.string().min(1).max(100),
-        description: z.string().max(1000).optional(),
-        definition: JsonObject.describe('Template body: fields, actions, default priority, screen layout'),
-      },
-      annotations: WRITE,
-    },
-    run(async (a: { key: string; name: string; description?: string; definition: Record<string, unknown> }) =>
-      client.templates.create({ ...a.definition, key: a.key, name: a.name, description: a.description }),
-      EXPERIMENTAL_404,
-    ),
-  );
-
-  server.registerTool(
-    'publish_template_version',
-    {
-      title: 'Publish template version (experimental)',
-      description: 'Save a new version of a template. Existing tasks keep their version.',
-      inputSchema: { key: z.string(), name: z.string(), description: z.string().optional(), definition: JsonObject },
-      annotations: WRITE,
-    },
-    run(async (a: { key: string; name: string; description?: string; definition: Record<string, unknown> }) =>
-      client.templates.publishVersion(a.key, { ...a.definition, key: a.key, name: a.name, description: a.description }),
-      EXPERIMENTAL_404,
-    ),
-  );
-
-  server.registerTool(
-    'create_board',
-    {
-      title: 'Create Action Board (experimental)',
-      description:
-        'Create an Action Board: a no-code mini app in ActBell with buttons, toggles, selects and forms. Each Submit ' +
-        'creates an Action Task. The server strips unknown fields and rejects unsafe content (non-https links, scripts, ' +
-        'secrets) with a list of errors. No user JavaScript or HTML is allowed.',
-      inputSchema: {
-        name: z.string().min(1).max(100),
-        project_id: z.string().optional(),
-        mode: z.enum(['action', 'view']).optional(),
-        board: JsonObject.describe('Board JSON (widgets, layout, bindings)'),
-      },
-      annotations: WRITE,
-    },
-    run(async (a: { name: string; project_id?: string; mode?: 'action' | 'view'; board: Record<string, unknown> }) =>
-      client.boards.create({ ...a.board, name: a.name, mode: a.mode, project_id: project(a.project_id) }),
-      EXPERIMENTAL_404,
-    ),
   );
 
   if (permission !== 'admin') return server;

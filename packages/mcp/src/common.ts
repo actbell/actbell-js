@@ -58,8 +58,6 @@ export const READ = { readOnlyHint: true, openWorldHint: true } as const;
 export const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: true } as const;
 export const DESTRUCTIVE = { readOnlyHint: false, destructiveHint: true, openWorldHint: true } as const;
 
-export const EXPERIMENTAL_404 = 'Templates and Action Boards are not enabled on this ActBell server yet (experimental API).';
-
 export function ok(value: unknown): CallToolResult {
   return { content: [{ type: 'text', text: JSON.stringify(value ?? { ok: true }, null, 2) }] };
 }

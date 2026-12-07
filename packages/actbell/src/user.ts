@@ -9,6 +9,7 @@ import { AuthenticationError } from './errors.js';
 import { HttpClient, type FetchLike, type RawRequest, type RequestOptions } from './http.js';
 import { DEFAULT_BASE_URL } from './client.js';
 import type { Page, Priority, Task, TaskStatus } from './types.js';
+import { Boards, Templates } from './resources/experimental.js';
 
 const enc = encodeURIComponent;
 
@@ -81,6 +82,10 @@ export class ActBellUser {
   private tokens: Pick<UserTokens, 'access_token' | 'refresh_token' | 'org_id'> | undefined;
   private readonly onTokens?: ActBellUserOptions['onTokens'];
   private refreshing: Promise<void> | undefined;
+  /** Task templates (`/app/v1/templates`): everyone reads, managers and up write. */
+  readonly templates: Templates;
+  /** Action Boards and dashboards (`/app/v1/boards`): everyone reads, managers and up write. */
+  readonly boards: Boards;
 
   constructor(options: ActBellUserOptions = {}) {
     const base = options.baseUrl ?? (typeof process !== 'undefined' ? process.env?.ACTBELL_BASE_URL : undefined) ?? DEFAULT_BASE_URL;
@@ -92,6 +97,9 @@ export class ActBellUser {
     });
     this.tokens = options.tokens;
     this.onTokens = options.onTokens;
+    const app = <T>(r: Omit<RawRequest, 'noAuth'>) => this.request<T>({ ...r, path: `/app/v1${r.path}` });
+    this.templates = new Templates(app);
+    this.boards = new Boards(app);
   }
 
   get signedIn(): boolean {
@@ -265,7 +273,8 @@ export class ActBellUser {
     return this.request({ method: 'GET', path: '/app/v1/tasks', query: { ...params } });
   }
   /** No assignees = assigned to yourself. */
-  createTask(params: { project_id: string; title: string; description?: string; priority?: Priority; assignee_ids?: string[]; due_at?: string; tags?: string[]; fields?: Record<string, unknown> }): Promise<Task> {
+  /** With `type` = template key or id, the template fills title/description/priority/project you leave out. */
+  createTask(params: { project_id?: string; title?: string; type?: string; description?: string; priority?: Priority; assignee_ids?: string[]; due_at?: string; tags?: string[]; fields?: Record<string, unknown> }): Promise<Task> {
     return this.request({ method: 'POST', path: '/app/v1/tasks', body: params });
   }
   getTask(taskId: string): Promise<Task> {

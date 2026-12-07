@@ -29,7 +29,8 @@
 | การยกระดับ (escalation) | ✅ | save_escalation_policy, set_project_default_policy |
 | ตารางเวร (on-call) | ✅ | save_oncall_schedule, who_is_on_call |
 | อุปกรณ์ที่เข้าสู่ระบบ | ✅ | list_signed_in_sessions, sign_out_session |
-| Template / Action Board | ⏳ ทดลอง | รอ backend sprint 4 |
+| Template (แม่แบบงาน) | ✅ | list/get/create/update/delete_template, create_task ใส่ template ได้ |
+| Action Board / Dashboard | ✅ | list/get_board, get_board_format, validate_board, create/update/delete_board (ตรวจกับ validator ก่อนบันทึกเสมอ ถ้ามีส่วนที่ถูกตัด จะส่งรายการกลับให้ AI แก้ก่อน) |
 | แนบไฟล์/รูป, Google Drive | ❌ ยังไม่มี API | |
 | ทีม (teams), ตั้งค่าองค์กร (timezone ฯลฯ), ลบ project | ❌ ยังไม่มี API | |
 | แพ็กเกจ/ชำระเงิน | ❌ ตั้งใจไม่ให้ AI ทำ | |
@@ -51,4 +52,4 @@
 ## ขั้นต่อไปที่แนะนำ
 1. **MCP แบบออนไลน์ที่ mcp.actbell.com พร้อม OAuth**: ผู้ใช้กด "เชื่อมต่อ" ใน Claude/ChatGPT ได้เลย ไม่ต้องติดตั้ง ใช้ได้บนเว็บและมือถือ
 2. scope ใหม่ของ API key (`members:write`, `admin:read`, `admin:write`, `reports:read`) ให้ agent ที่รันอัตโนมัติทำงานตั้งค่าได้โดยไม่ต้องใช้ session ของคน (backend ตกลงแล้ว รอทำ)
-3. API ที่ยังขาด: แนบไฟล์, teams, ตั้งค่าองค์กร, template/board
+3. API ที่ยังขาด: แนบไฟล์, teams, ตั้งค่าองค์กร
