@@ -8,7 +8,7 @@ Official JavaScript/TypeScript SDK and CLI for [ActBell](https://actbell.com): t
 - `npx actbell send "..."` from any shell, cron job or CI pipeline
 - Zero runtime dependencies. Node 20.19+, Bun, Deno; webhook verification also runs on Cloudflare Workers / edge runtimes
 
-> Status: 0.x. The `/v1` API shape follows the public OpenAPI spec. `templates` and `boards` are **experimental**.
+> Status: 0.x. The `/v1` API shape follows the public OpenAPI spec. `templates` and `boards` are new and may still change in a minor release.
 
 ## Install
 
@@ -145,9 +145,9 @@ const report = await me.stats({ from: '2026-12-01' });   // admins only
 
 The person's role is enforced by the server. They can sign the session out from their phone at any time.
 
-## Experimental: templates and Action Boards
+## Templates and Action Boards
 
-`actbell.templates.list / create / publishVersion` and `actbell.boards.list / get / create`. The server validates each write and answers `422` with a list of errors. Paths may change in a minor release.
+`actbell.templates.list / get / create / update / delete` and `actbell.boards.list / get / create / update / delete / validate` (also on `ActBellUser` as `user.templates` / `user.boards`, under `/app/v1`). `update(id, body, { ifMatch: version })` gives `409 version_conflict` instead of overwriting a newer save. Board writes are cleaned by the server's validator (`sanitize_report` lists what was removed); `boards.validate(doc)` shows that report without saving.
 
 ## License
 

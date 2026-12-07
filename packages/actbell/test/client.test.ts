@@ -198,15 +198,29 @@ describe('webhook endpoints + experimental', () => {
     await c.webhooks.rotateSecret('wh_1');
     await c.webhooks.listDeliveries('wh_1', { status: 'failed' });
     await c.webhooks.redeliver('wh_1', 'dlv_1');
-    await c.templates.create({ key: 'machine_down', name: 'Machine down' });
-    await c.boards.create({ name: 'Line 3' });
+    await c.templates.create({ key: 'machine_down', name: 'Machine down', title: 'Machine {{fields.machine}} down' });
+    await c.templates.update('machine_down', { name: 'Machine down', title: 'x' }, { ifMatch: 3 });
+    await c.templates.delete('machine_down');
+    await c.boards.list({ kind: 'dashboard' });
+    await c.boards.create({ doc: { name: 'Line 3', widgets: [] } });
+    await c.boards.update('brd_1', { doc: { name: 'Line 3' } }, { ifMatch: 2 });
+    await c.boards.validate({ name: 'x' }, 'action_board');
+    await c.boards.delete('brd_1');
     expect(f.calls.map((x) => `${x.method} ${new URL(x.url).pathname}${new URL(x.url).search}`)).toEqual([
       'POST /v1/webhooks',
       'POST /v1/webhooks/wh_1/rotate-secret',
       'GET /v1/webhooks/wh_1/deliveries?status=failed',
       'POST /v1/webhooks/wh_1/deliveries/dlv_1/redeliver',
       'POST /v1/templates',
+      'PUT /v1/templates/machine_down',
+      'DELETE /v1/templates/machine_down',
+      'GET /v1/boards?kind=dashboard',
       'POST /v1/boards',
+      'PUT /v1/boards/brd_1',
+      'POST /v1/boards/validate',
+      'DELETE /v1/boards/brd_1',
     ]);
+    const put = f.calls.find((x) => x.method === 'PUT')!;
+    expect(put.headers['if-match']).toBe('"3"');
   });
 });

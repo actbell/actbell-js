@@ -1,6 +1,6 @@
 import { HttpClient, type FetchLike, type RequestOptions } from './http.js';
 import { Alerts, type TriggerParams } from './resources/alerts.js';
-import { Boards, Templates } from './resources/experimental.js';
+import { Boards, Templates, type Requester } from './resources/experimental.js';
 import { parseIngestTarget, sendIngest, type IngestImage } from './resources/ingest.js';
 import { Projects } from './resources/projects.js';
 import { Tasks } from './resources/tasks.js';
@@ -80,8 +80,9 @@ export class ActBell {
     this.alerts = new Alerts(this.http, this.projectId);
     this.projects = new Projects(this.http);
     this.webhooks = new WebhookEndpoints(this.http);
-    this.templates = new Templates(this.http);
-    this.boards = new Boards(this.http);
+    const req: Requester = (r) => this.http.request(r);
+    this.templates = new Templates(req);
+    this.boards = new Boards(req);
   }
 
   /** Who am I: key name, org, mode (live/test), scopes, allowed projects. */

@@ -41,9 +41,9 @@ describe('mcp server', () => {
     const { tools } = await client.listTools();
     const names = tools.map((t) => t.name).sort();
     expect(names).toEqual([
-      'add_comment', 'create_board', 'create_task', 'create_template', 'get_board', 'get_project', 'get_task', 'get_task_timeline',
-      'list_boards', 'list_members', 'list_projects', 'list_tasks', 'list_templates', 'publish_template_version', 'resolve_alert',
-      'send_alert', 'update_task', 'whoami',
+      'add_comment', 'create_board', 'create_task', 'create_template', 'delete_board', 'delete_template', 'get_board', 'get_board_format',
+      'get_project', 'get_task', 'get_task_timeline', 'get_template', 'list_boards', 'list_members', 'list_projects', 'list_tasks',
+      'list_templates', 'resolve_alert', 'send_alert', 'update_board', 'update_task', 'update_template', 'validate_board', 'whoami',
     ]);
     expect(tools.find((t) => t.name === 'whoami')!.annotations?.readOnlyHint).toBe(true);
     expect(tools.find((t) => t.name === 'send_alert')!.annotations?.readOnlyHint).toBe(false);
@@ -121,18 +121,11 @@ describe('mcp server', () => {
   });
 
   it('turns 422 problem details into a readable error for the agent', async () => {
-    const { call } = await connect({}, () => ({ status: 422, body: { title: 'Invalid board', status: 422, code: 'validation_error', errors: [{ pointer: '/widgets/0/url', message: 'ต้องเป็น https' }] } }));
-    const r = await call('create_board', { name: 'Line 3', board: { widgets: [{ type: 'button', url: 'http://x' }] } });
+    const { call } = await connect({}, () => ({ status: 422, body: { title: 'Invalid', status: 422, code: 'validation_error', errors: [{ pointer: '/key', message: 'key ต้องเป็นอักษรเล็ก' }] } }));
+    const r = await call('create_template', { name: 'Machine down', title: 'x', key: 'machine_down' });
     expect(r.isError).toBe(true);
     expect(r.text).toContain('validation_error');
-    expect(r.text).toContain('/widgets/0/url: ต้องเป็น https');
-  });
-
-  it('create_template merges definition with key and name', async () => {
-    const { call, calls } = await connect({}, () => ({ status: 201, body: { key: 'machine_down', version: 1 } }));
-    await call('create_template', { key: 'machine_down', name: 'Machine down', definition: { default_priority: 'high', key: 'ignored' } });
-    expect(calls[0]!.path).toBe('/templates');
-    expect(calls[0]!.body).toEqual({ default_priority: 'high', key: 'machine_down', name: 'Machine down' });
+    expect(r.text).toContain('/key: key ต้องเป็นอักษรเล็ก');
   });
 
   it('configFromEnv', () => {
@@ -145,11 +138,92 @@ describe('mcp server', () => {
   });
 });
 
-describe('experimental endpoints missing', () => {
-  it('explains a bare 404 from templates/boards', async () => {
-    const { call } = await connect({}, () => ({ status: 404, body: { message: 'Route POST:/v1/boards not found', error: 'Not Found', statusCode: 404 } }));
-    const r = await call('create_board', { name: 'x', board: {} });
+const TPL = { id: 'tpl_1', key: 'machine_down', name: 'Machine down', project_id: 'prj_a', title: 'Machine {{fields.machine}} down', description: null, priority: 'high', questions: ['Cause?'], escalation: [{ after_minutes: 0, action: 'push' }], board_id: null, version: 4, created_at: 'x', updated_at: 'y' };
+const BOARD = { id: 'brd_1', kind: 'action_board', name: 'Line 3', project_id: 'prj_a', doc: { kind: 'action_board', schemaVersion: 1, name: 'Line 3', widgets: [] }, version: 2, created_at: 'x', updated_at: 'y' };
+const DOC = { kind: 'action_board', schemaVersion: 1, name: 'Line 3', widgets: [{ id: 'go', type: 'button', label: 'Go', action: { type: 'acknowledge' } }] };
+
+function library(validation: { ok: boolean; removed: number; report?: unknown[] }) {
+  return (m: string, p: string, b: any): Reply => {
+    if (p === '/boards/validate') return { body: { ok: validation.ok, doc: b.doc, removed: validation.removed, report: validation.report ?? [], summary: 'สรุป' } };
+    if (p.startsWith('/boards/brd_1') && m === 'GET') return { body: BOARD };
+    if (p.startsWith('/boards')) return m === 'DELETE' ? { status: 204 } : { status: m === 'POST' ? 201 : 200, body: { ...BOARD, version: m === 'PUT' ? 3 : 1, sanitize_report: [] } };
+    if (p.startsWith('/templates/') && m === 'GET') return { body: TPL };
+    if (p.startsWith('/templates')) return m === 'DELETE' ? { status: 204 } : { status: m === 'POST' ? 201 : 200, body: { ...TPL, ...b, version: 5 } };
+    return { body: {} };
+  };
+}
+
+describe('templates and boards', () => {
+  it('create_board refuses when the validator would drop parts, and nothing is saved', async () => {
+    const report = [{ path: '$.widgets[0].onClick', code: 'unknown_field', message: 'ช่อง "onClick" ไม่อยู่ในรูปแบบ ถูกตัดออก' }];
+    const { call, calls } = await connect({}, library({ ok: true, removed: 1, report }));
+    const r = await call('create_board', { doc: DOC });
     expect(r.isError).toBe(true);
-    expect(r.text).toContain('not enabled on this ActBell server yet');
+    expect(r.text).toContain('onClick');
+    expect(r.text).toContain('accept_changes');
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(['POST /boards/validate']);
+    expect(calls[0]!.body).toEqual({ doc: DOC, kind: 'action_board' });
+  });
+
+  it('create_board saves a clean doc, or a cleaned one with accept_changes', async () => {
+    const clean = await connect({}, library({ ok: true, removed: 0 }));
+    const r = await clean.call('create_board', { doc: DOC, project_id: 'prj_a' });
+    expect(r.json).toMatchObject({ saved: true, id: 'brd_1', version: 1 });
+    expect(clean.calls.map((c) => `${c.method} ${c.path}`)).toEqual(['POST /boards/validate', 'POST /boards']);
+    expect(clean.calls[1]!.body).toEqual({ doc: DOC, project_id: 'prj_a' });
+
+    const dirty = await connect({}, library({ ok: true, removed: 2 }));
+    expect((await dirty.call('create_board', { doc: DOC, accept_changes: true })).json.saved).toBe(true);
+
+    const broken = await connect({}, library({ ok: false, removed: 1, report: [{ path: '$', code: 'not_object', message: 'x' }] }));
+    const b = await broken.call('create_board', { doc: DOC, accept_changes: true });
+    expect(b.isError).toBe(true);
+    expect(b.text).toContain('cannot be saved');
+  });
+
+  it('update_board sends If-Match with the version it read', async () => {
+    const { call, calls } = await connect({}, library({ ok: true, removed: 0 }));
+    const r = await call('update_board', { board_id: 'brd_1', doc: DOC });
+    expect(r.json).toMatchObject({ saved: true, version: 3 });
+    const put = calls.find((c) => c.method === 'PUT')!;
+    expect(put.path).toBe('/boards/brd_1');
+    expect(put.headers['if-match']).toBe('"2"');
+    expect(put.body).toEqual({ doc: DOC, kind: 'action_board', project_id: 'prj_a' });
+  });
+
+  it('update_template keeps fields it was not given', async () => {
+    const { call, calls } = await connect({}, library({ ok: true, removed: 0 }));
+    const r = await call('update_template', { template: 'machine_down', priority: 'normal' });
+    expect(r.json.version).toBe(5);
+    const put = calls.find((c) => c.method === 'PUT')!;
+    expect(put.path).toBe('/templates/tpl_1');
+    expect(put.headers['if-match']).toBe('"4"');
+    expect(put.body).toMatchObject({ name: 'Machine down', key: 'machine_down', title: TPL.title, questions: ['Cause?'], priority: 'normal', escalation: TPL.escalation });
+  });
+
+  it('respects critical and project limits', async () => {
+    const { call, calls } = await connect({ allowedProjects: ['prj_a'] }, library({ ok: true, removed: 0 }));
+    expect((await call('create_template', { name: 'x', title: 'x', priority: 'critical', project_id: 'prj_a' })).text).toContain('critical');
+    expect((await call('create_template', { name: 'x', title: 'x' })).text).toContain('Set project_id');
+    expect((await call('create_board', { doc: DOC, project_id: 'prj_b' })).text).toContain('not allowed');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('get_board_format has examples that are valid JSON objects; delete_template deletes by id', async () => {
+    const { call, calls } = await connect({}, library({ ok: true, removed: 0 }));
+    const f = await call('get_board_format');
+    expect(f.json.example_action_board.schemaVersion).toBe(1);
+    expect(f.json.actions.command).toContain('{{command:');
+    const d = await call('delete_template', { template: 'machine_down' });
+    expect(d.json).toEqual({ deleted: 'tpl_1', key: 'machine_down', name: 'Machine down' });
+    expect(calls.at(-1)).toMatchObject({ method: 'DELETE', path: '/templates/tpl_1' });
+  });
+
+  it('read-only mode keeps reading tools only', async () => {
+    const { client } = await connect({ permissions: 'read' });
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    expect(names).toEqual(expect.arrayContaining(['list_templates', 'get_template', 'list_boards', 'get_board', 'get_board_format']));
+    expect(names).not.toContain('validate_board');
+    expect(names).not.toContain('create_board');
   });
 });

@@ -383,41 +383,89 @@ export interface ActionResponse {
   update?: TaskUpdate;
 }
 
-// ---------------- Experimental: templates and Action Boards (backend sprint 4)
+// ---------------- Templates and Action Boards (backend sprint 4)
 
-/**
- * @experimental Shape is not final. The server validates every write with the
- * board validator and returns 422 with a list of errors.
- */
+export type TemplateEscalationAction = 'push' | 'ai_call' | 'notify_supervisor' | 'notify_oncall';
+
+/** Body of create/update template (update is a full replace). */
 export interface TemplateInput {
-  key: string;
   name: string;
+  /** Stable key, lowercase letters/digits/_ starting with a letter. Tasks can use it as `type`. */
+  key?: string | null;
+  /** Leave out for an org-wide template. */
+  project_id?: string | null;
+  /** Task title; may use `{{fields.x}}` from the task's fields. */
+  title: string;
+  description?: string | null;
+  priority?: Priority;
+  /** Up to 5 questions the assignee answers. */
+  questions?: string[];
+  /** Chase steps, e.g. [{after_minutes: 0, action: 'push'}, {after_minutes: 15, action: 'notify_supervisor'}]. */
+  escalation?: { after_minutes: number; action: TemplateEscalationAction }[];
+  /** Action Board opened from tasks of this template. */
+  board_id?: string | null;
+}
+
+export interface Template extends Required<Omit<TemplateInput, 'key' | 'project_id' | 'description' | 'board_id'>> {
+  id: string;
+  object?: 'template';
+  key: string | null;
+  project_id: string | null;
+  description: string | null;
+  board_id: string | null;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export type BoardKind = 'action_board' | 'dashboard';
+
+/** Board document (board-validator JSON). See the MCP tool `get_board_format` for the full format. */
+export interface BoardDoc {
+  kind?: BoardKind;
+  schemaVersion?: 1;
+  name?: string;
   description?: string;
-  kind?: string;
-  [extra: string]: unknown;
-}
-
-/** @experimental */
-export interface Template extends TemplateInput {
-  id?: string;
-  version?: number;
-  created_at?: string;
-  updated_at?: string;
-}
-
-/** @experimental Board JSON as defined by the ActBell board schema. */
-export interface BoardInput {
-  name: string;
-  project_id?: string;
-  mode?: 'action' | 'view';
+  theme?: { primary?: string; background?: string; accent?: string; density?: 'compact' | 'comfortable' };
   widgets?: Record<string, unknown>[];
   [extra: string]: unknown;
 }
 
-/** @experimental */
-export interface Board extends BoardInput {
+export interface BoardCreate {
+  doc: BoardDoc;
+  kind?: BoardKind;
+  project_id?: string | null;
+}
+
+export interface BoardSanitizeItem {
+  path: string;
+  code: string;
+  message: string;
+}
+
+export interface Board {
   id: string;
-  version?: number;
-  created_at?: string;
-  updated_at?: string;
+  object?: 'board';
+  kind: BoardKind;
+  name: string;
+  project_id: string | null;
+  doc: BoardDoc;
+  version: number;
+  created_at: string;
+  updated_at: string;
+  /** On create/update: what the validator removed or changed. */
+  sanitize_report?: BoardSanitizeItem[];
+  [extra: string]: unknown;
+}
+
+export interface BoardValidation {
+  /** false = cannot be saved at all (not JSON object, too large, ...). */
+  ok: boolean;
+  /** The cleaned doc that would be saved. */
+  doc: BoardDoc | null;
+  /** How many items were removed or changed. 0 = the doc is valid as written. */
+  removed: number;
+  report: BoardSanitizeItem[];
+  /** Thai summary for people. */
+  summary: string;
 }
