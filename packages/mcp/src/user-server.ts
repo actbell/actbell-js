@@ -536,11 +536,13 @@ export function createUserServer(user: ActBellUser, config: McpConfig = {}, opts
     run(async (a: { schedule_id: string; at?: string; levels?: number }) => user.whoIsOnCall(a.schedule_id, { at: a.at, levels: a.levels })),
   );
 
-  server.registerTool(
-    'sign_out_session',
-    { title: 'Sign out a device', description: 'Sign one of my sessions out (from list_signed_in_sessions).', inputSchema: { session_id: z.string() }, annotations: DESTRUCTIVE },
-    run(async (a: { session_id: string }) => user.revokeSession(a.session_id)),
-  );
+  if (!opts.remote) {
+    server.registerTool(
+      'sign_out_session',
+      { title: 'Sign out a device', description: 'Sign one of my sessions out (from list_signed_in_sessions).', inputSchema: { session_id: z.string() }, annotations: DESTRUCTIVE },
+      run(async (a: { session_id: string }) => user.revokeSession(a.session_id)),
+    );
+  }
 
   return server;
 }

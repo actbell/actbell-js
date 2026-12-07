@@ -87,7 +87,7 @@ export function createHandler(opts: { fetch?: FetchLike; now?: () => number } = 
     if (!res || !res.ok) return null;
     const value = (await res.json()) as Introspection;
     // short cache; never past the token's own expiry
-    const until = Math.min(now() + 60_000, value.exp ? value.exp * 1000 : now() + 60_000);
+    const until = Math.min(now() + 30_000, value.exp ? value.exp * 1000 : now() + 30_000);
     if (cache.size > 5000) cache.clear();
     cache.set(key, { value, until });
     return value;

@@ -5,3 +5,4 @@ coverage/
 .env
 packages/mcp-remote/dist/
 .wrangler/
+.dev.vars
