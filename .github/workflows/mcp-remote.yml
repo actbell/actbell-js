@@ -3,10 +3,9 @@
 # MCP_INTROSPECTION_SECRET is set once with `wrangler secret put` and is kept across deploys.
 name: Deploy hosted MCP
 
+# Manual only (TKK rule 2026-12-08): never run tests/CI/deploys on GitHub Actions automatically.
+# Run them on the thread machine or TKK's PC. Start by hand only if TKK asks.
 on:
-  push:
-    branches: [main]
-    paths: ["packages/**", "package-lock.json", ".github/workflows/mcp-remote.yml"]
   workflow_dispatch:
 
 permissions:
