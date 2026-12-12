@@ -42,6 +42,15 @@ export interface ActBellUserOptions {
   tokens?: Pick<UserTokens, 'access_token' | 'refresh_token' | 'org_id'>;
   /** Called after every sign-in / refresh, to persist the new tokens (refresh tokens rotate). */
   onTokens?: (tokens: UserTokens) => void | Promise<void>;
+  /**
+   * For several processes sharing one stored sign-in (e.g. two MCP servers on one machine): refreshes run inside
+   * `lock`, and `load` returns the tokens as stored now. If another process already rotated the refresh token, its
+   * result is used instead of refreshing again (a second use of a rotated token signs everyone out).
+   */
+  syncTokens?: {
+    lock<T>(fn: () => Promise<T>): Promise<T>;
+    load(): Promise<Pick<UserTokens, 'access_token' | 'refresh_token' | 'org_id'> | undefined>;
+  };
   fetch?: FetchLike;
   timeoutMs?: number;
   maxRetries?: number;
@@ -81,6 +90,7 @@ export class ActBellUser {
   private readonly http: HttpClient;
   private tokens: Pick<UserTokens, 'access_token' | 'refresh_token' | 'org_id'> | undefined;
   private readonly onTokens?: ActBellUserOptions['onTokens'];
+  private readonly sync?: ActBellUserOptions['syncTokens'];
   private refreshing: Promise<void> | undefined;
   /** Task templates (`/app/v1/templates`): everyone reads, managers and up write. */
   readonly templates: Templates;
@@ -99,6 +109,7 @@ export class ActBellUser {
     });
     this.tokens = options.tokens;
     this.onTokens = options.onTokens;
+    this.sync = options.syncTokens;
     const app = <T>(r: Omit<RawRequest, 'noAuth'>) => this.request<T>({ ...r, path: `/app/v1${r.path}` });
     this.templates = new Templates(app);
     this.boards = new Boards(app);
@@ -149,6 +160,10 @@ export class ActBellUser {
 
   /** New access token (and rotated refresh token). Pass `orgId` to switch organization. */
   async refresh(orgId?: string): Promise<UserTokens> {
+    return this.sync ? this.sync.lock(() => this.doRefresh(orgId)) : this.doRefresh(orgId);
+  }
+
+  private async doRefresh(orgId?: string): Promise<UserTokens> {
     if (!this.tokens?.refresh_token) throw new AuthenticationError(401, { title: 'Not signed in', code: 'not_signed_in' }, new Headers());
     const r = await this.http.request<UserTokens>({
       method: 'POST',
@@ -159,6 +174,23 @@ export class ActBellUser {
     });
     await this.setTokens(r);
     return r;
+  }
+
+  /** after a 401: refresh, unless another process sharing the stored sign-in already did */
+  private async renew(): Promise<void> {
+    if (!this.sync) {
+      await this.doRefresh();
+      return;
+    }
+    const sync = this.sync;
+    await sync.lock(async () => {
+      const stored = await sync.load().catch(() => undefined);
+      if (stored?.refresh_token && stored.refresh_token !== this.tokens?.refresh_token) {
+        this.tokens = { access_token: stored.access_token, refresh_token: stored.refresh_token, org_id: stored.org_id ?? null };
+        return;
+      }
+      await this.doRefresh();
+    });
   }
 
   async logout(): Promise<void> {
@@ -183,7 +215,7 @@ export class ActBellUser {
       return await send();
     } catch (e) {
       if (!(e instanceof AuthenticationError) || !this.tokens.refresh_token) throw e;
-      this.refreshing ??= this.refresh().then(() => undefined).finally(() => (this.refreshing = undefined));
+      this.refreshing ??= this.renew().finally(() => (this.refreshing = undefined));
       await this.refreshing;
       return send();
     }

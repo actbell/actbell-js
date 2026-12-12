@@ -2,7 +2,7 @@
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { ActBell, ActBellUser, DEFAULT_BASE_URL } from 'actbell';
 import { configFromEnv, createServer } from './server.js';
-import { defaultSessionFile, loadSession, saveSession } from './session-store.js';
+import { defaultSessionFile, loadSession, saveSession, withSessionLock } from './session-store.js';
 import { createUserServer } from './user-server.js';
 import { VERSION } from './version.js';
 
@@ -52,6 +52,7 @@ if (env.ACTBELL_MCP_AUTH === 'user') {
     baseUrl,
     tokens,
     onTokens: (t) => saveSession(file, host, t),
+    syncTokens: { lock: (fn) => withSessionLock(file, fn), load: () => loadSession(file, host) },
   });
   server = createUserServer(user, config, { email: env.ACTBELL_USER_EMAIL, deviceName: env.ACTBELL_MCP_DEVICE_NAME });
 } else {
