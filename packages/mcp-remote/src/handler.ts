@@ -56,6 +56,9 @@ async function sha256(text: string): Promise<string> {
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+const CACHE_MS = 30_000;
+const CACHE_MAX = 5000;
+
 export function createHandler(opts: { fetch?: FetchLike; now?: () => number } = {}) {
   const doFetch: FetchLike = opts.fetch ?? ((u, i) => fetch(u, i));
   const now = opts.now ?? (() => Date.now());
@@ -86,9 +89,11 @@ export function createHandler(opts: { fetch?: FetchLike; now?: () => number } = 
     }).catch(() => null);
     if (!res || !res.ok) return null;
     const value = (await res.json()) as Introspection;
-    // short cache; never past the token's own expiry
-    const until = Math.min(now() + 30_000, value.exp ? value.exp * 1000 : now() + 30_000);
-    if (cache.size > 5000) cache.clear();
+    // Short cache; never past the token's own expiry. Accepted trade-off (R2-63): a revoked token can keep working
+    // here for up to CACHE_MS, unless the API refuses it first (then the entry is dropped at once, see serveMcp).
+    const until = Math.min(now() + CACHE_MS, value.exp ? value.exp * 1000 : now() + CACHE_MS);
+    // full: drop the oldest entries (Map keeps insertion order) instead of the whole cache
+    while (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value!);
     cache.set(key, { value, until });
     return value;
   }
@@ -100,6 +105,7 @@ export function createHandler(opts: { fetch?: FetchLike; now?: () => number } = 
     const token = m[1]!.trim();
 
     let server;
+    let refused = false;
     if (/^tk_(live|test)_/.test(token)) {
       server = createServer(new ActBell({ apiKey: token, baseUrl: env.API_BASE_URL, fetch: doFetch, maxRetries: 1 }), {
         permissions: 'admin', // the key's own scopes are the limit
@@ -111,13 +117,24 @@ export function createHandler(opts: { fetch?: FetchLike; now?: () => number } = 
       if (!aud.includes(env.RESOURCE)) return unauthorized(env, 'invalid_token', 'The access token was not issued for this MCP server.');
       const permission = permissionFromScope(info.scope);
       if (!permission) return unauthorized(env, 'insufficient_scope', 'Token has no ActBell scope.', 403);
-      const user = new ActBellUser({ baseUrl: env.API_BASE_URL, fetch: doFetch, tokens: { access_token: token, refresh_token: '' }, maxRetries: 1 });
+      // R2-64: if the API refuses this token mid-call (logged out, revoked), answer HTTP 401 instead of a tool error,
+      // so the MCP client runs its sign-in again
+      const userFetch: FetchLike = async (u, i) => {
+        const r = await doFetch(u, i);
+        if (r.status === 401) refused = true;
+        return r;
+      };
+      const user = new ActBellUser({ baseUrl: env.API_BASE_URL, fetch: userFetch, tokens: { access_token: token, refresh_token: '' }, maxRetries: 1 });
       server = createUserServer(user, { permissions: permission }, { remote: true });
     }
 
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     const res = await transport.handleRequest(req);
+    if (refused) {
+      cache.delete(await sha256(token));
+      return unauthorized(env, 'invalid_token', 'The access token is no longer valid. Sign in again.');
+    }
     const headers = new Headers(res.headers);
     for (const [k, v] of Object.entries(CORS)) headers.set(k, v);
     return new Response(res.body, { status: res.status, headers });
@@ -153,7 +170,9 @@ export function createHandler(opts: { fetch?: FetchLike; now?: () => number } = 
       try {
         return await serveMcp(req, env);
       } catch (e) {
-        return json({ jsonrpc: '2.0', error: { code: -32603, message: `Internal error: ${(e as Error).message}` }, id: null }, 500);
+        // R2-62: details go to the log only
+        console.error('mcp request failed', e);
+        return json({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal error' }, id: null }, 500);
       }
     }
 

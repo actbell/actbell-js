@@ -16,7 +16,8 @@ export interface HttpOptions {
 }
 
 export interface RequestOptions {
-  /** Sent as `Idempotency-Key`. POST/PATCH get a random one when you leave it out, so retries are safe. */
+  /** Sent as `Idempotency-Key`. POST/PATCH get a random one when you leave it out, so retries are safe
+   *  (the API honours it on every POST/PATCH/DELETE of /v1 and /app/v1 since backend R2-65, Dec 2026). */
   idempotencyKey?: string;
   /** Extra headers for this call only. */
   headers?: Record<string, string>;
