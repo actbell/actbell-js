@@ -119,3 +119,51 @@ describe('hosted MCP handler', () => {
     expect(permissionFromScope('openid')).toBeNull();
   });
 });
+
+describe('review round 2 (R2-62..R2-64)', () => {
+  const init = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '0' } } });
+  const post = (h: ReturnType<typeof createHandler>, token: string, body = init) =>
+    h(new Request(env.RESOURCE, { method: 'POST', body, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' } }), env);
+
+  it('R2-62: an internal failure answers 500 without the internal message', async () => {
+    const be = Object.assign(async (url: string) => {
+      if (new URL(url).pathname === '/oauth/introspect') throw new Error('db password=hunter2 at 10.0.0.5');
+      return new Response('{}');
+    }, { calls: [] });
+    // introspection throwing inside serveMcp is caught by .catch → 401; force a throw elsewhere
+    const h = createHandler({ fetch: be as any });
+    const bad = new Request(env.RESOURCE, { method: 'POST', body: init, headers: { authorization: 'Bearer tk_live_x', 'content-type': 'application/json' } });
+    Object.defineProperty(bad, 'headers', { get() { throw new Error('secret detail 10.0.0.5'); } });
+    const r = await h(bad, env);
+    expect(r.status).toBe(500);
+    expect(await r.text()).not.toContain('10.0.0.5');
+  });
+
+  it('R2-64: the API refusing the token mid-call is an HTTP 401, so the client signs in again', async () => {
+    const tokens = { tok: { active: true, aud: env.RESOURCE, scope: 'actbell:read actbell:write' } };
+    const base = backend(tokens);
+    let revoked = false;
+    const be = Object.assign(async (url: string, i: RequestInit) => {
+      if (revoked && new URL(url).pathname.startsWith('/app/v1/')) return new Response(JSON.stringify({ code: 'session_revoked' }), { status: 401, headers: { 'content-type': 'application/json' } });
+      return base(url, i);
+    }, { calls: base.calls });
+    const h = createHandler({ fetch: be });
+    expect((await post(h, 'tok')).status).toBe(200);
+    revoked = true;
+    const call = JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_tasks', arguments: {} } });
+    const r = await post(h, 'tok', call);
+    expect(r.status).toBe(401);
+    expect(r.headers.get('www-authenticate')).toContain('error="invalid_token"');
+  });
+
+  it('R2-63: a full introspection cache drops its oldest entries, not everything', async () => {
+    const tokens: Record<string, { active: boolean; aud: string; scope: string }> = {};
+    for (let i = 0; i < 5002; i++) tokens[`t${i}`] = { active: true, aud: env.RESOURCE, scope: 'actbell:read' };
+    const be = backend(tokens);
+    const h = createHandler({ fetch: be });
+    for (let i = 0; i < 5002; i++) await post(h, `t${i}`);
+    const before = be.calls.filter((c) => c.path === '/oauth/introspect').length;
+    await post(h, 't4990'); // a recent token stays cached
+    expect(be.calls.filter((c) => c.path === '/oauth/introspect').length).toBe(before);
+  }, 60_000);
+});

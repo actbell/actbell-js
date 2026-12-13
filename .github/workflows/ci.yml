@@ -1,9 +1,9 @@
 name: CI
 
+# Manual only (TKK rule 2026-12-08): never run tests/CI/deploys on GitHub Actions automatically.
+# Run them on the thread machine or TKK's PC. Start by hand only if TKK asks.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
