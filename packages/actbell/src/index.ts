@@ -6,7 +6,8 @@ export type { TaskUpdateOptions } from './resources/tasks.js';
 export type { Templates, Boards, Departments, Requester } from './resources/experimental.js';
 export type { IngestImage } from './resources/ingest.js';
 export { parseIngestTarget } from './resources/ingest.js';
-export { verifyWebhook, signWebhook, type HeaderSource, type VerifyOptions } from './webhooks.js';
+export { parseEventStream } from './user.js';
+export { verifyWebhook, signWebhook, EventOrder, WEBHOOK_EVENT_TYPES, type HeaderSource, type VerifyOptions } from './webhooks.js';
 export * from './errors.js';
 export type * from './types.js';
 export { VERSION } from './version.js';
@@ -22,4 +23,6 @@ export {
   type EscalationPolicy,
   type EscalationTarget,
   type OncallSchedule,
+  type UploadFile,
+  type StreamOptions,
 } from './user.js';

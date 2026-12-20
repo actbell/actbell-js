@@ -57,7 +57,7 @@ export class APIError extends ActBellError {
       case 422:
         return new ValidationError(status, problem, headers);
       case 429:
-        return new RateLimitError(status, problem, headers);
+        return problem.code === 'quota_exceeded' ? new QuotaExceededError(status, problem, headers) : new RateLimitError(status, problem, headers);
       default:
         return status >= 500 ? new InternalServerError(status, problem, headers) : new APIError(status, problem, headers);
     }
@@ -80,8 +80,21 @@ export class RateLimitError extends APIError {
   override name = 'RateLimitError';
   /** Seconds to wait, from `Retry-After`. */
   get retryAfter(): number | undefined {
-    const v = Number(this.headers.get('retry-after'));
+    const h = this.headers.get('retry-after');
+    const v = h === null || h.trim() === '' ? NaN : Number(h);
     return Number.isFinite(v) && v >= 0 ? v : undefined;
+  }
+}
+
+/**
+ * The organization used up a plan quota (alerts per minute, tasks per day, file storage).
+ * `quota` says which one; `retryAfter` is set for time windows and missing for storage.
+ */
+export class QuotaExceededError extends RateLimitError {
+  override name = 'QuotaExceededError';
+  get quota(): { quota?: string; limit?: number; used?: number } {
+    const p = this.problem as Problem & { quota?: string; limit?: number; used?: number };
+    return { quota: p.quota, limit: p.limit, used: p.used };
   }
 }
 

@@ -19,6 +19,11 @@ export interface RequestOptions {
   /** Sent as `Idempotency-Key`. POST/PATCH get a random one when you leave it out, so retries are safe
    *  (the API honours it on every POST/PATCH/DELETE of /v1 and /app/v1 since backend R2-65, Dec 2026). */
   idempotencyKey?: string;
+  /**
+   * Sent as `x-request-id` (1–64 of A-Z a-z 0-9 . _ : -). Every event the call causes (webhooks, live stream)
+   * then carries it as `trace_id`, so you can match a webhook back to the request that caused it.
+   */
+  traceId?: string;
   /** Extra headers for this call only. */
   headers?: Record<string, string>;
   timeoutMs?: number;
@@ -54,7 +59,7 @@ export function buildQuery(query: Record<string, unknown> | undefined): string {
   return s ? `?${s}` : '';
 }
 
-function userAgent(): string {
+export function userAgent(): string {
   const node = typeof process !== 'undefined' && process.versions?.node ? ` node/${process.versions.node}` : '';
   return `actbell-js/${VERSION}${node}`;
 }
@@ -91,6 +96,10 @@ export class HttpClient {
     }
     if (method === 'POST' || method === 'PATCH') headers['idempotency-key'] = options.idempotencyKey ?? randomId();
     else if (options.idempotencyKey) headers['idempotency-key'] = options.idempotencyKey;
+    if (options.traceId) {
+      if (!/^[A-Za-z0-9._:-]{1,64}$/.test(options.traceId)) throw new TypeError('traceId must be 1-64 characters of A-Z a-z 0-9 . _ : -');
+      headers['x-request-id'] = options.traceId;
+    }
     Object.assign(headers, options.headers);
 
     const maxRetries = options.maxRetries ?? this.opts.maxRetries;
@@ -126,6 +135,13 @@ export class HttpClient {
       }
 
       if (attempt < maxRetries && RETRY_STATUS.has(res.status)) {
+        // A used-up quota (tasks per day, storage) does not clear in a few seconds: fail now instead of waiting.
+        if (res.status === 429 && !shortRetryAfter(res.headers)) {
+          const problem = await readProblem(res);
+          if (problem.code === 'quota_exceeded') throw APIError.from(res.status, problem, res.headers);
+          await sleep(retryDelay(res.headers, attempt));
+          continue;
+        }
         await res.body?.cancel().catch(() => undefined);
         await sleep(retryDelay(res.headers, attempt));
         continue;
@@ -135,7 +151,7 @@ export class HttpClient {
   }
 }
 
-async function readProblem(res: Response): Promise<Problem> {
+export async function readProblem(res: Response): Promise<Problem> {
   const text = await res.text().catch(() => '');
   try {
     const j = JSON.parse(text);
@@ -157,6 +173,16 @@ async function readProblem(res: Response): Promise<Problem> {
 function backoff(attempt: number): number {
   const base = Math.min(500 * 2 ** attempt, 8000);
   return base / 2 + Math.random() * (base / 2);
+}
+
+/** Retry-After present and at most 60 s. */
+function shortRetryAfter(headers: Headers): boolean {
+  const ra = headers.get('retry-after');
+  if (!ra) return false;
+  const secs = Number(ra);
+  if (Number.isFinite(secs)) return secs >= 0 && secs <= 60;
+  const date = Date.parse(ra);
+  return !Number.isNaN(date) && date - Date.now() <= 60_000;
 }
 
 function retryDelay(headers: Headers, attempt: number): number {
