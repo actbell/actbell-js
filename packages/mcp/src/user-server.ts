@@ -54,6 +54,15 @@ const ScheduleSchema = {
   overrides: z.array(z.object({ user_id: z.string(), start: z.string(), end: z.string() })).optional(),
 };
 
+const TYPES: Record<string, string> = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', heic: 'image/heic',
+  pdf: 'application/pdf', txt: 'text/plain', csv: 'text/csv', json: 'application/json', mp4: 'video/mp4',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+};
+function guessType(filename: string): string {
+  return TYPES[filename.split('.').pop()?.toLowerCase() ?? ''] ?? 'application/octet-stream';
+}
+
 export function createUserServer(user: ActBellUser, config: McpConfig = {}, opts: UserModeOptions = {}): McpServer {
   const permission = permissionOf(config);
   const server = new McpServer(
@@ -250,6 +259,33 @@ export function createUserServer(user: ActBellUser, config: McpConfig = {}, opts
   );
 
   server.registerTool(
+    'my_open_work',
+    {
+      title: 'My open work',
+      description: 'My unfinished tasks across all projects, most urgent first (not yet acknowledged, then priority, then due time). Max 20, with totals.',
+      inputSchema: {},
+      annotations: READ,
+    },
+    run(async () => {
+      const r = await user.myOpenWork();
+      // ack_token acknowledges without a session: never hand it to the model
+      const data = r.data.filter((t) => !config.allowedProjects || config.allowedProjects.includes(t.project_id)).map(({ ack_token: _drop, ...t }) => t);
+      return { ...r, data };
+    }),
+  );
+
+  server.registerTool(
+    'task_summary',
+    {
+      title: 'Home screen summary',
+      description: 'What the app home screen shows: counts of my open / late / due-today work and my most urgent task; managers also get open and late counts per person.',
+      inputSchema: { project_id: z.string().optional() },
+      annotations: READ,
+    },
+    run(async (a: { project_id?: string }) => user.taskSummary({ project_id: a.project_id ? project(a.project_id) : config.allowedProjects ? project() : undefined })),
+  );
+
+  server.registerTool(
     'list_signed_in_sessions',
     { title: 'Signed-in sessions', description: 'Phones, browsers and AI agents signed in as me.', inputSchema: {}, annotations: READ },
     run(async () => user.listSessions()),
@@ -364,6 +400,30 @@ export function createUserServer(user: ActBellUser, config: McpConfig = {}, opts
   );
 
   server.registerTool(
+    'attach_file',
+    {
+      title: 'Attach file to task',
+      description: 'Attach a photo or file to a task, as me (max 20 files per task). Send the content base64-encoded.',
+      inputSchema: {
+        task_id: z.string(),
+        filename: z.string().min(1).max(200),
+        content_base64: z.string().min(1).max(14_000_000).describe('File content, base64 (about 10 MB max)'),
+        content_type: z.string().max(100).optional().describe('e.g. image/jpeg, application/pdf (default from the file name)'),
+      },
+      annotations: WRITE,
+    },
+    run(async (a: { task_id: string; filename: string; content_base64: string; content_type?: string }) => {
+      await needProjectOf(a.task_id);
+      const b64 = a.content_base64.replace(/^data:[^,]*,/, '').replace(/\s+/g, '');
+      if (!/^[A-Za-z0-9+/]*={0,2}$/.test(b64)) throw new ToolInputError('content_base64 is not valid base64.');
+      const data = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      if (!data.length) throw new ToolInputError('The file is empty.');
+      const r = await user.attachFiles(a.task_id, [{ data, filename: a.filename, contentType: a.content_type ?? guessType(a.filename) }]);
+      return { data: r.data.map(({ download_url: _u, download_url_expires_at: _e, ...f }) => f) };
+    }),
+  );
+
+  server.registerTool(
     'send_test_alert',
     {
       title: 'Send test alert to myself',
@@ -405,6 +465,12 @@ export function createUserServer(user: ActBellUser, config: McpConfig = {}, opts
     'add_project_members',
     { title: 'Add people to project', description: 'Limit a project to these people (plus managers).', inputSchema: { project_id: z.string(), user_ids: z.array(z.string()).min(1).max(100) }, annotations: WRITE },
     run(async (a: { project_id: string; user_ids: string[] }) => user.addProjectMembers(project(a.project_id), a.user_ids)),
+  );
+
+  server.registerTool(
+    'remove_project_member',
+    { title: 'Remove person from project', description: 'Take a person out of a project (managers and up). They keep their account.', inputSchema: { project_id: z.string(), user_id: z.string() }, annotations: DESTRUCTIVE },
+    run(async (a: { project_id: string; user_id: string }) => user.removeProjectMember(project(a.project_id), a.user_id)),
   );
 
   server.registerTool(
@@ -461,8 +527,9 @@ export function createUserServer(user: ActBellUser, config: McpConfig = {}, opts
     {
       title: 'Create alert link',
       description:
-        'Create an ingest URL that any system can call to send alerts into a project (no API key needed). The URL is a secret ' +
-        'shown once: put it in the sending system, do not paste it in chat or commit it to code.',
+        'Create an ingest URL that any system can call to send alerts into a project (no API key needed). A project has one ' +
+        'active link: making a new one stops the old one at once. The URL is a secret: put it in the sending system, do not ' +
+        'paste it in chat or commit it to code.',
       inputSchema: { project_id: z.string().optional(), name: z.string().max(100).optional(), default_priority: PriorityEnum.optional() },
       annotations: WRITE,
     },

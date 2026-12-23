@@ -3,7 +3,7 @@
  * Uses Web Crypto only, so it runs on Node 20+, Bun, Deno, Cloudflare Workers and Vercel Edge.
  */
 import { WebhookVerificationError } from './errors.js';
-import type { WebhookEvent } from './types.js';
+import type { EventAggregate, WebhookEvent, WebhookEventType } from './types.js';
 
 export type HeaderSource =
   | Headers
@@ -136,4 +136,52 @@ export async function verifyWebhook<E = WebhookEvent>(
     }
   }
   throw new WebhookVerificationError('No matching webhook signature');
+}
+
+/** Every event type a webhook endpoint can subscribe to (event contract v1). */
+export const WEBHOOK_EVENT_TYPES: readonly WebhookEventType[] = Object.freeze([
+  'task.created', 'task.updated', 'task.acknowledged', 'task.escalated', 'task.resolved',
+  'task.action_triggered', 'comment.created', 'call.completed', 'board.action_triggered',
+] as const);
+
+/**
+ * Webhooks (and the live stream) can arrive out of order or twice. `EventOrder` remembers, per aggregate
+ * (`task:tsk_…`), the highest `aggregate.seq` seen and the last event ids, and tells you whether to apply an event.
+ *
+ * ```ts
+ * const order = new EventOrder();
+ * if (!order.accept(event)) return res.sendStatus(204); // duplicate or older than what we have
+ * ```
+ *
+ * Events without `aggregate.seq` (older events, comments, calls) are only de-duplicated by `id`.
+ * State is in memory: keep one instance per process, or store `seqOf()` yourself for several processes.
+ */
+export class EventOrder {
+  private readonly seqs = new Map<string, number>();
+  private readonly seen = new Set<string>();
+  private readonly order: string[] = [];
+
+  /** `maxIds`: how many recent event ids to remember for de-duplication. */
+  constructor(private readonly maxIds = 10_000) {}
+
+  /** true = new and not older than what you have; it is recorded. false = skip it. */
+  accept(event: { id: string; aggregate?: EventAggregate | null }): boolean {
+    if (this.seen.has(event.id)) return false;
+    const a = event.aggregate;
+    if (a && typeof a.seq === 'number') {
+      const key = `${a.type}:${a.id}`;
+      const last = this.seqs.get(key);
+      if (last !== undefined && a.seq < last) return false;
+      this.seqs.set(key, a.seq);
+    }
+    this.seen.add(event.id);
+    this.order.push(event.id);
+    while (this.order.length > this.maxIds) this.seen.delete(this.order.shift()!);
+    return true;
+  }
+
+  /** Highest seq seen for an aggregate, or undefined. */
+  seqOf(type: EventAggregate['type'], id: string): number | undefined {
+    return this.seqs.get(`${type}:${id}`);
+  }
 }

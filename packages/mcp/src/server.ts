@@ -140,7 +140,7 @@ export function createServer(client: ActBell, config: McpConfig = {}): McpServer
       title: 'Send alert',
       description:
         'Ring the right people in the ActBell app about an event. Repeats with the same dedup_key while open are merged ' +
-        '(occurrence_count goes up). Returns task_id when known.',
+        '(occurrence_count goes up). Returns task_id when known; queued: true means the server creates the task in the background (find it later by dedup_key).',
       inputSchema: {
         title: z.string().min(1).max(200),
         description: z.string().max(10000).optional(),
@@ -273,10 +273,10 @@ export function createServer(client: ActBell, config: McpConfig = {}): McpServer
     'create_webhook',
     {
       title: 'Create webhook',
-      description: 'Send ActBell events (task.created, task.resolved, task.action_triggered, call.completed, ...) to an HTTPS URL. Returns the signing secret once: store it in the receiving system, never paste it in chat.',
+      description: 'Send ActBell events (task.created, task.resolved, task.action_triggered, board.action_triggered, call.completed, ...) to an HTTPS URL. Each event has aggregate.seq (drop events older than one you already applied) and trace_id. Returns the signing secret once: store it in the receiving system, never paste it in chat.',
       inputSchema: {
         url: z.string().url(),
-        events: z.array(z.enum(['*', 'task.created', 'task.updated', 'task.acknowledged', 'task.escalated', 'task.resolved', 'task.action_triggered', 'comment.created', 'call.completed'])).min(1),
+        events: z.array(z.enum(['*', 'task.created', 'task.updated', 'task.acknowledged', 'task.escalated', 'task.resolved', 'task.action_triggered', 'comment.created', 'call.completed', 'board.action_triggered'])).min(1),
         description: z.string().max(200).optional(),
         project_ids: z.array(z.string()).optional(),
       },

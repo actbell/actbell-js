@@ -80,6 +80,48 @@ describe.runIf(BASE && EMAIL && PHONE)('user mode (sign in as me)', () => {
     expect(stats).toHaveProperty('totals');
   });
 
+  it('new API (Dec 2026): summary, open work, ingest link, files, live stream, member removal', async () => {
+    const p = (await me.createProject({ name: `New API ${run}`, kind: 'general' })) as { id: string };
+
+    expect(await me.getIngestLink(p.id)).toBeNull();
+    const link = await me.regenerateIngestLink(p.id);
+    expect(link.url).toContain('/v1/ingest/ing_');
+    expect((await me.getIngestLink(p.id))?.id).toBe(link.id);
+
+    // live stream: open it, change a task, expect a change hint with aggregate + seq
+    const ac = new AbortController();
+    const seen: import('../../src/index.js').StreamChange[] = [];
+    const reading = (async () => { for await (const c of me.stream({ signal: ac.signal })) seen.push(c); })();
+    await new Promise((r) => setTimeout(r, 300));
+    const t = await me.createTask({ project_id: p.id, title: `Stream ${run}`, priority: 'low' });
+    await me.updateTask(t.id, { status: 'in_progress' });
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline && !seen.some((c) => c.type === 'task.updated' && c.aggregate?.id === t.id)) await new Promise((r) => setTimeout(r, 200));
+    ac.abort();
+    await reading;
+    const upd = seen.find((c) => c.type === 'task.updated' && c.aggregate?.id === t.id)!;
+    expect(upd.id).toMatch(/^msg_/);
+    expect(upd.aggregate).toMatchObject({ type: 'task', id: t.id });
+    expect(typeof upd.seq).toBe('number');
+
+    const sum = await me.taskSummary({ project_id: p.id });
+    expect(sum).toHaveProperty('me');
+    const work = await me.myOpenWork();
+    expect(work.data.map((x) => x.id)).toContain(t.id);
+
+    const att = await me.attachFiles(t.id, [{ data: new TextEncoder().encode('hello'), filename: 'note.txt', contentType: 'text/plain' }]);
+    expect(att.data[0]!.id).toMatch(/^att_/);
+    expect(att.data[0]!.filename).toBe('note.txt');
+    expect((await me.getTask(t.id)).attachments.map((a) => a.id)).toContain(att.data[0]!.id);
+    const up = await me.uploadFiles([{ data: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), filename: 'p.jpg', contentType: 'image/jpeg' }]);
+    expect(up.data[0]!.id).toMatch(/^att_/);
+
+    const uid = ((await me.me()).user as { id: string }).id;
+    await me.addProjectMembers(p.id, [uid]);
+    await me.removeProjectMember(p.id, uid);
+    await expect(me.removeProjectMember(p.id, uid)).rejects.toBeInstanceOf(NotFoundError);
+  }, 30_000);
+
   it('sessions: the AI session is visible and can be cut off from the phone', async () => {
     const list = await phone<{ data: { id: string; device_name: string | null; current: boolean }[] }>('GET', '/app/v1/sessions');
     const ai = list.data.find((s) => s.device_name === 'ActBell MCP (AI agent)')!;

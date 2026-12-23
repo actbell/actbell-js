@@ -69,10 +69,10 @@ Tokens are kept in `~/.config/actbell/mcp-session.json` (mode 600).
 
 **Sign in as me**
 - always: `sign_in`, `sign_in_status`, `sign_out`
-- read: `whoami`, `list_projects`, `list_members`, `list_tasks` (default: my unfinished tasks), `get_task`, `my_notifications`, `get_report` (dashboard numbers), `list_signed_in_sessions`
+- read: `whoami`, `list_projects`, `list_members`, `list_tasks` (default: my unfinished tasks), `get_task`, `my_notifications`, `my_open_work` (my open tasks across projects, most urgent first), `task_summary` (home screen numbers), `get_report` (dashboard numbers), `list_signed_in_sessions`
 - read also: template/board read tools
-- write: `create_task` (can start from a `template`), `update_task`, `acknowledge_task`, `press_task_button`, `add_comment`, `send_test_alert`
-- admin: `create_project`, `update_project`, `add_project_members`, `update_member`, `invite_member`, `list_invites`, `revoke_invite`, `list_ingest_links`, `create_ingest_link`, `revoke_ingest_link`, `list_api_keys`, `create_api_key`, `revoke_api_key`, `list_escalation_policies`, `save_escalation_policy`, `set_project_default_policy`, `list_oncall_schedules`, `save_oncall_schedule`, `who_is_on_call`, `sign_out_session`, + template/board build tools (role manager and up)
+- write: `create_task` (can start from a `template`), `update_task`, `acknowledge_task`, `press_task_button`, `add_comment`, `attach_file`, `send_test_alert`
+- admin: `create_project`, `update_project`, `add_project_members`, `remove_project_member`, `update_member`, `invite_member`, `list_invites`, `revoke_invite`, `list_ingest_links`, `create_ingest_link`, `revoke_ingest_link`, `list_api_keys`, `create_api_key`, `revoke_api_key`, `list_escalation_policies`, `save_escalation_policy`, `set_project_default_policy`, `list_oncall_schedules`, `save_oncall_schedule`, `who_is_on_call`, `sign_out_session`, + template/board build tools (role manager and up)
 
 **Departments, task types and boards (Flow v2)**
 - read (both modes): `list_departments`, `list_templates` (project / department / `library: true`), `get_template`, `list_boards`, `get_board`, `get_board_data` (live counts, lists and machine values), `get_board_format` (board JSON v2 with example: AI reads this before writing a board)

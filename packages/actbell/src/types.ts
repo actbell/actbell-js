@@ -251,8 +251,15 @@ export interface AlertAccepted {
   status: 'accepted';
   event_id: string;
   dedup_key: string;
+  /** `null` when the alert was queued (`queued: true`) or skipped (repeat inside the merge window). */
   task_id: string | null;
   deduplicated: boolean;
+  /** The server answers fast and creates the task in the background (backend `INGEST_ASYNC=1`). Look the task up later by `dedup_key`. */
+  queued?: boolean;
+  /** Set when the same event was already being handled (sent twice at the same moment). */
+  skipped?: string;
+  /** Ingest URL with an image: the stored files. */
+  attachments?: { id: string; filename: string; content_type: string; size_bytes: number }[];
 }
 
 export interface IngestMessage {
@@ -267,6 +274,7 @@ export interface IngestMessage {
   click_url?: string;
 }
 
+/** Event types a webhook endpoint can subscribe to (event contract v1, `docs/events/` in the API repo). */
 export type WebhookEventType =
   | 'task.created'
   | 'task.updated'
@@ -276,7 +284,10 @@ export type WebhookEventType =
   | 'task.action_triggered'
   | 'comment.created'
   | 'call.completed'
-  | 'ping';
+  | 'board.action_triggered';
+
+/** Every `type` a webhook body can have: the subscribable ones plus `webhook.ping` (sent only by "test webhook"). */
+export type EventType = WebhookEventType | 'webhook.ping';
 
 export interface WebhookEndpointCreate {
   /** Must be HTTPS and resolve to a public IP. */
@@ -318,63 +329,166 @@ export interface WebhookDelivery {
 
 // ---------------- Webhook event payloads
 
+/**
+ * What an event is about. `seq` is the version after the change (for a task: the number in its `etag`),
+ * so a receiver can drop an event that arrives after a newer one (see `EventOrder`). `null` when unknown.
+ */
+export interface EventAggregate {
+  type: 'task' | 'board';
+  id: string;
+  seq: number | null;
+}
+
+/** Envelope of event contract v1. Fields are only ever added; a breaking change gets a new event type. */
 export interface EventEnvelope<T extends string = string, D = Record<string, unknown>> {
-  /** Same as the `webhook-id` header; use it to de-duplicate. */
+  /** `msg_…`, same as the `webhook-id` header; use it to de-duplicate. */
   id: string;
   type: T;
   api_version?: string;
   created_at: string;
   org_id?: string;
-  project_id?: string;
+  /** `null` for events not tied to a project (`webhook.ping`). */
+  project_id?: string | null;
+  /** Added in contract v1 (Dec 2026). Missing on events stored before it. */
+  aggregate?: EventAggregate;
+  /** Trace id of the request that caused the event (quote it when reporting a problem). */
+  trace_id?: string | null;
   data: D;
 }
 
+/**
+ * The task inside an event: a snapshot with at least these fields (more may appear).
+ * Fetch the task (`tasks.get`) when you need everything.
+ */
+export type TaskSnapshot = Pick<Task, 'id' | 'object' | 'project_id' | 'number' | 'title' | 'status' | 'priority' | 'etag' | 'created_at' | 'updated_at'> & {
+  assignees: { user_id: string; name?: string | null; external_id?: string | null }[];
+} & Partial<Omit<Task, 'assignees'>>;
+
 export interface TaskEventData {
-  task: Task;
+  task: TaskSnapshot;
   actor?: Actor;
   changes?: Record<string, { from: unknown; to: unknown }>;
 }
 
-export type TaskEvent = EventEnvelope<
-  'task.created' | 'task.updated' | 'task.acknowledged' | 'task.escalated' | 'task.resolved',
-  TaskEventData
+export type TaskCreatedEvent = EventEnvelope<'task.created', TaskEventData & { actor: Actor }>;
+export type TaskUpdatedEvent = EventEnvelope<'task.updated', TaskEventData & { changes: Record<string, { from: unknown; to: unknown }> }>;
+export type TaskAcknowledgedEvent = EventEnvelope<'task.acknowledged', TaskEventData & { actor: Actor }>;
+export type TaskResolvedEvent = EventEnvelope<'task.resolved', TaskEventData & { actor: Actor; resolution_note: string | null }>;
+export type TaskEscalatedEvent = EventEnvelope<
+  'task.escalated',
+  TaskEventData & { escalation: { step: number; loop: number; channels: string[]; users: string[]; policy: string | null } }
 >;
+
+export type TaskEvent = TaskCreatedEvent | TaskUpdatedEvent | TaskAcknowledgedEvent | TaskResolvedEvent | TaskEscalatedEvent;
 
 export type ActionTriggeredEvent = EventEnvelope<
   'task.action_triggered',
   {
-    task: Task;
+    task: TaskSnapshot;
     action_id: string;
-    user: { user_id: string; external_id: string | null; name: string };
+    user: Actor & { user_id: string; external_id: string | null; name: string | null };
     comment: string | null;
     inputs?: Record<string, unknown>;
     location: { lat: number; lng: number } | null;
   }
 >;
 
-export type CommentCreatedEvent = EventEnvelope<'comment.created', { task_id: string; comment: Comment }>;
+export type CommentCreatedEvent = EventEnvelope<'comment.created', { task_id: string; comment: Pick<Comment, 'id' | 'text'> & Partial<Comment> }>;
 
 export type CallCompletedEvent = EventEnvelope<
   'call.completed',
   {
     task_id: string;
     call_id: string;
-    callee: { user_id: string; external_id: string | null; name: string };
+    callee: { user_id: string; external_id?: string | null; name?: string | null };
     outcome: 'completed' | 'confirmed' | 'declined_confirmation' | 'no_answer' | 'busy' | 'failed';
     attempt: number;
-    started_at: string;
+    started_at?: string;
     duration_seconds: number;
-    answers?: { question: string; answer_text: string; confidence?: number }[];
-    summary?: string;
-    confirmed_by_callee?: boolean;
+    answers: { question: string; answer_text: string; confidence?: number }[];
+    summary: string | null;
+    confirmed_by_callee: boolean;
+    /** The call stopped the escalation (person acknowledged by voice). */
+    acknowledged: boolean;
     transcript_url?: string;
     recording_attachment_id?: string | null;
   }
 >;
 
-export type PingEvent = EventEnvelope<'ping'>;
+/** A button on a board was pressed (Flow v2 "command out"). */
+export type BoardActionTriggeredEvent = EventEnvelope<
+  'board.action_triggered',
+  {
+    /** `bac_…` */
+    action_id: string;
+    board: { id: string; name: string; kind: string };
+    widget_id: string;
+    action: unknown;
+    inputs?: Record<string, unknown>;
+    value?: unknown;
+    verification?: unknown;
+    user: Actor & { user_id: string; external_id: string | null; name: string | null };
+  }
+>;
 
-export type WebhookEvent = TaskEvent | ActionTriggeredEvent | CommentCreatedEvent | CallCompletedEvent | PingEvent;
+export type PingEvent = EventEnvelope<'webhook.ping', { message: string }>;
+
+export type WebhookEvent = TaskEvent | ActionTriggeredEvent | CommentCreatedEvent | CallCompletedEvent | BoardActionTriggeredEvent | PingEvent;
+
+/** One frame of the live change stream (`ActBellUser.stream()`, `GET /app/v1/stream`): a hint to refetch, not the data. */
+export interface StreamChange {
+  /** Event id (`msg_…`). */
+  id: string;
+  type: EventType;
+  aggregate: EventAggregate | null;
+  seq: number | null;
+}
+
+/** `GET /app/v1/tasks/summary`: what the home screen shows. */
+export interface TaskSummary {
+  /** Counts of my unfinished work (open, late, due today, ...). */
+  me: Record<string, number>;
+  /** The most urgent task for me, or null. */
+  first: Task | null;
+  /** Managers and up: per person open/late counts. */
+  people?: { user_id: string; name: string; open: number; late: number }[];
+}
+
+/** `GET /app/v1/widget/tasks`: my open work across projects, most urgent first (max 20). */
+export interface MyOpenWork {
+  generated_at: string;
+  total: number;
+  /** More than 100 open tasks (total is capped). */
+  more: boolean;
+  needs_ack: number;
+  data: {
+    id: string;
+    number: number;
+    title: string;
+    status: TaskStatus;
+    priority: Priority;
+    project_id: string;
+    project_name: string | null;
+    due_at: string | null;
+    /** Acknowledge without a session (`POST /auth/v1/push-ack`), valid 24 h; null once acknowledged. */
+    ack_token: string | null;
+  }[];
+}
+
+/** The one active ingest link of a project (`GET /app/v1/projects/{id}/ingest-link`). */
+export interface IngestLink {
+  id: string;
+  name: string | null;
+  /** The secret token; null for links made before tokens were stored encrypted (then `viewable` is false: regenerate). */
+  token: string | null;
+  url: string | null;
+  curl_example: string | null;
+  curl_example_json: string | null;
+  viewable: boolean;
+  defaults: Record<string, unknown>;
+  created_at: string;
+  last_used_at: string | null;
+}
 
 /** What to return (HTTP 200) from a `task.action_triggered` webhook to show a message in the app. */
 export interface ActionResponse {

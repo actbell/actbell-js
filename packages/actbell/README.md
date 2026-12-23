@@ -80,6 +80,10 @@ try {
 }
 ```
 
+A used-up plan quota is a `QuotaExceededError` (a `RateLimitError`; `e.quota` = `{ quota, limit, used }`). It is not retried unless the server says to wait 60 s or less.
+
+Pass `{ traceId: 'job-42' }` on any call to send it as `x-request-id`: webhooks and stream events caused by that call carry it as `trace_id`.
+
 Network errors, 408, 429 and 5xx are retried (default 2 times, honouring `Retry-After`). POST and PATCH always carry an `Idempotency-Key`, so a retry never creates a duplicate. Pass your own with `{ idempotencyKey }` to make it stable across process restarts.
 
 Options: `apiKey`, `baseUrl`, `projectId`, `apiVersion`, `timeoutMs` (30000), `maxRetries` (2), `fetch`, `defaultHeaders`. Env fallbacks: `ACTBELL_API_KEY`, `ACTBELL_BASE_URL`, `ACTBELL_PROJECT_ID`.
@@ -107,6 +111,17 @@ app.post('/actbell', express.raw({ type: 'application/json' }), async (req, res)
   }
   res.sendStatus(204);
 });
+```
+
+Every event follows **event contract v1**: `id` (`msg_…`), `type`, `created_at`, `org_id`, `project_id`, `aggregate` (`{ type: 'task' | 'board', id, seq }`), `trace_id` and `data`. Types: `task.created | task.updated | task.acknowledged | task.escalated | task.resolved | task.action_triggered | comment.created | call.completed | board.action_triggered` (list in `WEBHOOK_EVENT_TYPES`), plus `webhook.ping` from "test webhook". Fields are only ever added.
+
+Deliveries can repeat or arrive out of order. `EventOrder` drops repeats and events older than one you already applied (by `aggregate.seq`):
+
+```ts
+import { EventOrder } from 'actbell';
+const order = new EventOrder();
+// in the handler, after verifyWebhook:
+if (!order.accept(event)) return res.sendStatus(204);
 ```
 
 Pass the **raw** body. During secret rotation pass both secrets: `verifyWebhook(body, headers, [newSecret, oldSecret])`. `signWebhook()` is exported to test your handler.
@@ -141,6 +156,18 @@ const mine = await me.listTasks();                       // my unfinished tasks
 await me.updateTask(mine.data[0]!.id, { status: 'in_progress' });
 const link = await me.createIngestToken('prj_factory_a'); // link.url: shown once
 const report = await me.stats({ from: '2026-12-01' });   // admins only
+```
+
+More: `taskSummary()` (home screen numbers), `myOpenWork()` (my open tasks across projects, most urgent first), `attachFiles(taskId, files)` and `uploadFiles(files)` (multipart; `att_…` ids for photo fields), `getIngestLink(projectId)` / `regenerateIngestLink(projectId)`, `removeProjectMember(projectId, userId)`.
+
+Live changes (Server-Sent Events, `GET /app/v1/stream`): hints of what changed, so you refetch only that.
+
+```ts
+const ac = new AbortController();
+for await (const c of me.stream({ signal: ac.signal })) {
+  if (c.aggregate?.type === 'task') console.log(c.type, c.aggregate.id, 'version', c.seq);
+}
+// the stream ends when the server restarts: wait a random 1-5 s, open it again and refetch
 ```
 
 The person's role is enforced by the server. They can sign the session out from their phone at any time.

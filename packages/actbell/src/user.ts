@@ -5,10 +5,10 @@
  * Sign-in without a password: `deviceLogin()` sends an approval request to the person's
  * phone; they tap the 2-digit number shown here. Admin calls need role owner/admin.
  */
-import { AuthenticationError } from './errors.js';
-import { HttpClient, type FetchLike, type RawRequest, type RequestOptions } from './http.js';
+import { APIError, AuthenticationError } from './errors.js';
+import { HttpClient, readProblem, userAgent, type FetchLike, type RawRequest, type RequestOptions } from './http.js';
 import { DEFAULT_BASE_URL } from './client.js';
-import type { Page, Priority, Task, TaskStatus } from './types.js';
+import type { Attachment, IngestLink, MyOpenWork, Page, Priority, StreamChange, Task, TaskStatus, TaskSummary } from './types.js';
 import { Boards, Departments, Templates } from './resources/experimental.js';
 
 const enc = encodeURIComponent;
@@ -79,8 +79,69 @@ export interface EscalationPolicy {
   steps: { delay_s: number; targets: EscalationTarget[]; channels?: ('push' | 'ai_call')[] }[];
 }
 
-export const API_KEY_SCOPES = ['tasks:read', 'tasks:write', 'alerts:write', 'attachments:write', 'comments:write', 'members:read', 'webhooks:manage'] as const;
+export const API_KEY_SCOPES = [
+  'tasks:read', 'tasks:write', 'alerts:write', 'attachments:write', 'comments:write', 'members:read', 'webhooks:manage',
+  'templates:read', 'templates:write', 'boards:read', 'boards:write',
+] as const;
 export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];
+
+/** A file for `attachFiles` / `uploadFiles` (max 20 per task; size limit set by the server). */
+export interface UploadFile {
+  data: Blob | ArrayBuffer | Uint8Array;
+  filename: string;
+  /** Default: the Blob's type, else application/octet-stream. */
+  contentType?: string;
+}
+
+export interface StreamOptions {
+  /** Stop the stream (the generator then ends without an error). */
+  signal?: AbortSignal;
+}
+
+function toForm(files: UploadFile[]): FormData {
+  if (!files.length) throw new TypeError('Pass at least one file');
+  const form = new FormData();
+  for (const f of files) {
+    const type = f.contentType ?? (f.data instanceof Blob ? f.data.type : '') ?? '';
+    const blob = f.data instanceof Blob && !f.contentType ? f.data : new Blob([f.data as BlobPart], { type: type || 'application/octet-stream' });
+    form.append('file', blob, f.filename);
+  }
+  return form;
+}
+
+/** Splits a text/event-stream body into `{ event, id, data }` frames (comments and keep-alive pings are skipped). */
+export async function* parseEventStream(body: ReadableStream<Uint8Array>): AsyncGenerator<{ event: string; id: string | undefined; data: string }> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true }).replace(/\r\n?/g, '\n');
+      let i: number;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const block = buf.slice(0, i);
+        buf = buf.slice(i + 2);
+        let event = 'message';
+        let id: string | undefined;
+        const data: string[] = [];
+        for (const line of block.split('\n')) {
+          if (!line || line.startsWith(':')) continue;
+          const c = line.indexOf(':');
+          const field = c < 0 ? line : line.slice(0, c);
+          const v = c < 0 ? '' : line.slice(c + 1).replace(/^ /, '');
+          if (field === 'event') event = v;
+          else if (field === 'id') id = v;
+          else if (field === 'data') data.push(v);
+        }
+        if (data.length) yield { event, id, data: data.join('\n') };
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
 
 function apiOrigin(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, '').replace(/\/v1$/, '');
@@ -268,6 +329,10 @@ export class ActBellUser {
   addProjectMembers(projectId: string, userIds: string[]): Promise<void> {
     return this.request({ method: 'POST', path: `/app/v1/projects/${enc(projectId)}/members`, body: { user_ids: userIds } });
   }
+  /** Remove a person from a project (managers and up). */
+  removeProjectMember(projectId: string, userId: string): Promise<void> {
+    return this.request({ method: 'DELETE', path: `/app/v1/projects/${enc(projectId)}/members/${enc(userId)}` });
+  }
   updateMember(userId: string, patch: { role?: Exclude<Role, 'owner'>; active?: boolean; external_id?: string | null }) {
     return this.request<{ ok: boolean }>({ method: 'PATCH', path: `/app/v1/members/${enc(userId)}`, body: patch });
   }
@@ -286,6 +351,16 @@ export class ActBellUser {
 
   // ---------------- ingest links and test alert
 
+  /** The project's one active ingest link (managers and up), or null. Shows the token when it is viewable. */
+  async getIngestLink(projectId: string): Promise<IngestLink | null> {
+    const r = await this.request<{ link: IngestLink | null }>({ method: 'GET', path: `/app/v1/projects/${enc(projectId)}/ingest-link` });
+    return r.link;
+  }
+  /** Makes a new ingest link; the old one stops working at once. */
+  async regenerateIngestLink(projectId: string): Promise<IngestLink> {
+    const r = await this.request<{ link: IngestLink }>({ method: 'POST', path: `/app/v1/projects/${enc(projectId)}/ingest-link/regenerate` });
+    return r.link;
+  }
   listIngestTokens(projectId: string): Promise<{ data: Record<string, unknown>[] }> {
     return this.request({ method: 'GET', path: `/app/v1/projects/${enc(projectId)}/ingest-tokens` });
   }
@@ -337,6 +412,79 @@ export class ActBellUser {
   }
   notifications(): Promise<{ data: Record<string, unknown>[] }> {
     return this.request({ method: 'GET', path: '/app/v1/notifications' });
+  }
+  /** Home screen numbers: my open/late work and the most urgent task; managers also get per-person counts. */
+  taskSummary(params: { project_id?: string } = {}): Promise<TaskSummary> {
+    return this.request({ method: 'GET', path: '/app/v1/tasks/summary', query: { ...params } });
+  }
+  /** My open work across all projects, most urgent first (max 20; the Android home-screen widget). */
+  myOpenWork(): Promise<MyOpenWork> {
+    return this.request({ method: 'GET', path: '/app/v1/widget/tasks' });
+  }
+
+  // ---------------- files
+
+  /** Attach photos/files to a task (max 20 per task). Returns the saved files. */
+  async attachFiles(taskId: string, files: UploadFile[]): Promise<{ data: Attachment[] }> {
+    return this.request({ method: 'POST', path: `/app/v1/tasks/${enc(taskId)}/attachments`, body: toForm(files) });
+  }
+  /**
+   * Upload files before the task exists: put the returned `att_…` ids in a photo field of `createTask` /
+   * `updateTask`. Files not used within 24 h are deleted.
+   */
+  async uploadFiles(files: UploadFile[]): Promise<{ data: Attachment[] }> {
+    return this.request({ method: 'POST', path: '/app/v1/uploads', body: toForm(files) });
+  }
+
+  // ---------------- live changes
+
+  /**
+   * Live change hints for the current organization (`GET /app/v1/stream`, Server-Sent Events). Each item says
+   * what changed (`task.updated` on `tsk_…` with `seq`); refetch what you show. Only projects you can see.
+   * The stream ends when the server restarts (deploys): reconnect after a short random delay and refetch.
+   *
+   * ```ts
+   * for await (const c of user.stream({ signal })) if (c.aggregate?.type === 'task') refresh(c.aggregate.id);
+   * ```
+   */
+  async *stream(options: StreamOptions = {}): AsyncGenerator<StreamChange> {
+    if (!this.tokens) throw new AuthenticationError(401, { title: 'Not signed in. Call deviceLogin() first.', code: 'not_signed_in' }, new Headers());
+    const url = this.http.opts.baseUrl.replace(/\/+$/, '') + '/app/v1/stream';
+    const open = () =>
+      this.http.opts.fetch(url, {
+        method: 'GET',
+        headers: { accept: 'text/event-stream', 'user-agent': userAgent(), authorization: `Bearer ${this.tokens!.access_token}` },
+        signal: options.signal,
+      });
+    let res: Response;
+    try {
+      res = await open();
+      if (res.status === 401 && this.tokens.refresh_token) {
+        await res.body?.cancel().catch(() => undefined);
+        this.refreshing ??= this.renew().finally(() => (this.refreshing = undefined));
+        await this.refreshing;
+        res = await open();
+      }
+    } catch (e) {
+      if (options.signal?.aborted) return;
+      throw e;
+    }
+    if (!res.ok || !res.body) throw APIError.from(res.status, await readProblem(res), res.headers);
+    try {
+      for await (const f of parseEventStream(res.body)) {
+        if (f.event !== 'change') continue;
+        let d: { type?: string; aggregate?: StreamChange['aggregate']; seq?: number | null };
+        try {
+          d = JSON.parse(f.data);
+        } catch {
+          continue;
+        }
+        yield { id: f.id ?? '', type: d.type as StreamChange['type'], aggregate: d.aggregate ?? null, seq: d.seq ?? d.aggregate?.seq ?? null };
+      }
+    } catch (e) {
+      if (options.signal?.aborted) return;
+      throw e;
+    }
   }
 
   // ---------------- admin (owner/admin only)

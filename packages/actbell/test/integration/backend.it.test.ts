@@ -8,7 +8,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ActBell, NotFoundError, ValidationError, verifyWebhook, type WebhookEvent } from '../../src/index.js';
+import { ActBell, EventOrder, NotFoundError, ValidationError, verifyWebhook, type WebhookEvent } from '../../src/index.js';
 
 const BASE = process.env.ACTBELL_IT_BASE_URL;
 const KEY = process.env.ACTBELL_IT_API_KEY;
@@ -49,7 +49,7 @@ describe.runIf(BASE && KEY && PROJECT)('real backend', () => {
     const wh = await ab.webhooks.create({ url: receiverUrl, events: ['task.created', 'task.resolved', 'comment.created'], description: run });
     expect(wh.secret).toMatch(/^whsec_/);
     try {
-      const t = await ab.tasks.create({ title: `SDK ${run}`, priority: 'low', tags: ['sdk-it'], source: { system: 'sdk-it', ref: run }, metadata: { run } });
+      const t = await ab.tasks.create({ title: `SDK ${run}`, priority: 'low', tags: ['sdk-it'], source: { system: 'sdk-it', ref: run }, metadata: { run } }, { traceId: `sdk-${run}` });
       expect(t.id).toMatch(/^tsk_/);
       const got = await ab.tasks.get(t.id);
       expect(got.title).toBe(`SDK ${run}`);
@@ -77,6 +77,15 @@ describe.runIf(BASE && KEY && PROJECT)('real backend', () => {
       for (const r of received) events.push(await verifyWebhook(r.raw, r.headers, wh.secret));
       const types = events.filter((e) => (e.data as any).task?.id === t.id || (e.data as any).task_id === t.id).map((e) => e.type);
       expect(types).toEqual(expect.arrayContaining(['task.created', 'comment.created', 'task.resolved']));
+      // event contract v1: aggregate + trace_id; created carries the trace id we sent
+      const created = events.find((e) => e.type === 'task.created' && (e.data as any).task.id === t.id)!;
+      expect(created.trace_id).toBe(`sdk-${run}`);
+      expect(created.aggregate).toMatchObject({ type: 'task', id: t.id });
+      const resolved = events.find((e) => e.type === 'task.resolved' && (e.data as any).task.id === t.id)!;
+      expect(resolved.aggregate!.seq!).toBeGreaterThan(created.aggregate!.seq!);
+      const order = new EventOrder();
+      expect(order.accept(resolved)).toBe(true);
+      expect(order.accept(created)).toBe(false); // late delivery is dropped
     } finally {
       await ab.webhooks.delete(wh.id);
     }
